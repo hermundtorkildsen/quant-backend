@@ -101,7 +101,7 @@ public class ClaudeClient {
 
     private String buildTextRequestBody(String prompt) {
         return String.format(
-                "{\"model\":\"claude-3-haiku-20240307\",\"max_tokens\":4096,\"messages\":[{\"role\":\"user\",\"content\":\"%s\"}]}",
+                "{\"model\":\"claude-haiku-5-5\",\"max_tokens\":4096,\"output_config\":{\"effort\":\"low\"},\"messages\":[{\"role\":\"user\",\"content\":\"%s\"}]}",
                 escapeJson(prompt)
         );
     }
@@ -110,7 +110,7 @@ public class ClaudeClient {
         String base64Image = Base64.getEncoder().encodeToString(imageBytes);
 
         return String.format(
-                "{\"model\":\"claude-3-haiku-20240307\",\"max_tokens\":4096,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"%s\",\"data\":\"%s\"}},{\"type\":\"text\",\"text\":\"%s\"}]}]}",
+                "{\"model\":\"claude-haiku-5-5\",\"max_tokens\":4096,\"output_config\":{\"effort\":\"low\"},\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"%s\",\"data\":\"%s\"}},{\"type\":\"text\",\"text\":\"%s\"}]}]}",
                 escapeJson(mediaType),
                 base64Image,
                 escapeJson(prompt)
@@ -201,12 +201,22 @@ public class ClaudeClient {
     private String parseResponse(String responseJson) {
         try {
             JsonNode root = objectMapper.readTree(responseJson);
+            String stopReason = root.path("stop_reason").asText();
+            if ("max_tokens".equals(stopReason) || "refusal".equals(stopReason)
+                    || "model_context_window_exceeded".equals(stopReason)) {
+                System.err.println("ClaudeClient: Incomplete response: " + stopReason);
+                return null;
+            }
             JsonNode content = root.path("content");
-            if (content.isArray() && content.size() > 0) {
-                JsonNode firstContent = content.get(0);
-                JsonNode text = firstContent.path("text");
-                if (text.isTextual()) {
-                    return text.asText();
+            if (content.isArray()) {
+                StringBuilder answer = new StringBuilder();
+                for (JsonNode block : content) {
+                    if ("text".equals(block.path("type").asText()) && block.path("text").isTextual()) {
+                        answer.append(block.path("text").asText());
+                    }
+                }
+                if (!answer.toString().isBlank()) {
+                    return answer.toString();
                 }
             }
             System.err.println("ClaudeClient: Unexpected response structure");
