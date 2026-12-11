@@ -31,11 +31,10 @@ public class RecipeParserService {
         }
 
         String normalizedRecipeText = normalizeRecipeText(recipeText);
-        if (normalizedRecipeText == null || normalizedRecipeText.isEmpty()) {
+        if (normalizedRecipeText == null || normalizedRecipeText.isEmpty() || normalizedRecipeText.length() > 50000) {
             return null;
         }
 
-        logBlock("RECIPE_IMPORT INPUT", normalizedRecipeText);
 
 
         String prompt = """
@@ -193,9 +192,6 @@ public class RecipeParserService {
         // TODO remove
         String response = claudeClient.complete(prompt);
 
-        System.out.println("=== RECIPE_IMPORT RAW AI RESPONSE START ===");
-        System.out.println(response);
-        System.out.println("=== RECIPE_IMPORT RAW AI RESPONSE END ===");
 
         return response;
 
@@ -215,11 +211,6 @@ public class RecipeParserService {
 
             RecipeDto dto = objectMapper.readValue(json, RecipeDto.class);
 
-            // TODO remove
-            System.out.println("=== RECIPE_IMPORT PARSED DTO TITLE ===");
-            System.out.println(dto.getTitle());
-            System.out.println("=== RECIPE_IMPORT PARSED DTO DESCRIPTION ===");
-            System.out.println(dto.getDescription());
 
             if (dto.getMetadata() == null) {
                 dto.setMetadata(RecipeMetadataDto.builder().build());
@@ -231,8 +222,8 @@ public class RecipeParserService {
                     .author(metadata.getAuthor())
                     .language(metadata.getLanguage())
                     .categories(metadata.getCategories() != null ? metadata.getCategories() : new java.util.ArrayList<>())
-                    .imageUrl(metadata.getImageUrl())
-                    .calculatorId(metadata.getCalculatorId())
+                    .imageUrl(null)
+                    .calculatorId(null)
                     .importMethod("plain_text")
                     .build();
 
@@ -240,8 +231,6 @@ public class RecipeParserService {
 
             return dto;
         } catch (Exception e) {
-            System.err.println("RecipeParserService: Failed to parse recipe - " + e.getMessage());
-            e.printStackTrace();
             return null;
         }
     }
@@ -252,10 +241,9 @@ public class RecipeParserService {
         }
 
         try {
-            String mediaType = imageFile.getContentType();
-            if (mediaType == null || mediaType.isBlank()) {
-                mediaType = "image/jpeg";
-            }
+            byte[] bytes = imageFile.getBytes();
+            String mediaType = ClaudeClient.detectMediaTypeFromBytes(bytes);
+            if (mediaType == null) return null;
 
             String prompt = """
     You are a strict JSON-only recipe converter.
@@ -378,18 +366,13 @@ public class RecipeParserService {
 
             String response = claudeClient.completeWithImage(
                     prompt,
-                    imageFile.getBytes(),
+                    bytes,
                     mediaType
             );
 
-            System.out.println("=== RECIPE_IMAGE_IMPORT RAW AI RESPONSE START ===");
-            System.out.println(response);
-            System.out.println("=== RECIPE_IMAGE_IMPORT RAW AI RESPONSE END ===");
 
             return response;
         } catch (Exception e) {
-            System.err.println("RecipeParserService: Failed to parse image raw - " + e.getMessage());
-            e.printStackTrace();
             return null;
         }
     }
@@ -417,8 +400,8 @@ public class RecipeParserService {
                     .author(metadata.getAuthor())
                     .language(metadata.getLanguage())
                     .categories(metadata.getCategories() != null ? metadata.getCategories() : new java.util.ArrayList<>())
-                    .imageUrl(metadata.getImageUrl())
-                    .calculatorId(metadata.getCalculatorId())
+                    .imageUrl(null)
+                    .calculatorId(null)
                     .importMethod("image")
                     .build();
 
@@ -426,8 +409,6 @@ public class RecipeParserService {
 
             return dto;
         } catch (Exception e) {
-            System.err.println("RecipeParserService: Failed to parse image to recipe - " + e.getMessage());
-            e.printStackTrace();
             return null;
         }
     }
@@ -440,22 +421,23 @@ public class RecipeParserService {
         try {
             String originalFilename = file.getOriginalFilename();
             String lowerName = originalFilename != null ? originalFilename.toLowerCase() : "";
-            String contentType = file.getContentType();
 
-            if (lowerName.endsWith(".txt") || "text/plain".equalsIgnoreCase(contentType)) {
-                return new String(file.getBytes(), StandardCharsets.UTF_8);
+
+            if (lowerName.endsWith(".txt")) {
+                if (file.getSize() > 200000) return null;
+                String text = StandardCharsets.UTF_8.newDecoder()
+                        .decode(java.nio.ByteBuffer.wrap(file.getBytes())).toString();
+                return text.indexOf(0) >= 0 ? null : text;
             }
 
-            if (lowerName.endsWith(".pdf") || "application/pdf".equalsIgnoreCase(contentType)) {
+            if (lowerName.endsWith(".pdf")) {
                 try (var pdf = Loader.loadPDF(file.getBytes())) {
                     PDFTextStripper stripper = new PDFTextStripper();
                     return stripper.getText(pdf);
                 }
             }
 
-            if (lowerName.endsWith(".docx")
-                    || "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    .equalsIgnoreCase(contentType)) {
+            if (lowerName.endsWith(".docx")) {
                 try (ByteArrayInputStream inputStream = new ByteArrayInputStream(file.getBytes());
                      XWPFDocument document = new XWPFDocument(inputStream);
                      XWPFWordExtractor extractor = new XWPFWordExtractor(document)) {
@@ -465,8 +447,6 @@ public class RecipeParserService {
 
             return null;
         } catch (Exception e) {
-            System.err.println("RecipeParserService: Failed to extract text from file - " + e.getMessage());
-            e.printStackTrace();
             return null;
         }
     }
@@ -487,12 +467,9 @@ public class RecipeParserService {
                 return null;
             }
 
-            logBlock("RECIPE_FILE_EXTRACTED_TEXT", normalizedExtractedText);
 
             return parseToRecipe(normalizedExtractedText, null);
         } catch (Exception e) {
-            System.err.println("RecipeParserService: Failed to parse file to recipe - " + e.getMessage());
-            e.printStackTrace();
             return null;
         }
     }
@@ -516,11 +493,4 @@ public class RecipeParserService {
         return normalized.trim();
     }
 
-    private void logBlock(String label, String value) {
-        System.out.println("=== " + label + " START ===");
-        System.out.println(value);
-        System.out.println("=== " + label + " END ===");
-    }
-
 }
-

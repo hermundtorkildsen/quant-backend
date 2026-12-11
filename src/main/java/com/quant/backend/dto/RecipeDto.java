@@ -19,13 +19,14 @@ import java.util.List;
 @AllArgsConstructor
 @Builder(toBuilder = true)
 public class RecipeDto {
+    @Size(max = 255)
     private String id;
 
     @NotBlank(message = "Title is required")
     @Size(max = 200, message = "Title is too long")
     private String title;
 
-    @Size(max = 5000, message = "Description is too long")
+    @Size(max = 2000, message = "Description is too long")
     private String description;
 
     @Min(value = 1, message = "Servings must be at least 1")
@@ -33,11 +34,11 @@ public class RecipeDto {
 
     @Valid
     @Builder.Default
-    private List<IngredientDto> ingredients = new ArrayList<>();
+    private List<@jakarta.validation.constraints.NotNull IngredientDto> ingredients = new ArrayList<>();
 
     @Valid
     @Builder.Default
-    private List<RecipeStepDto> steps = new ArrayList<>();
+    private List<@jakarta.validation.constraints.NotNull RecipeStepDto> steps = new ArrayList<>();
 
     @Valid
     private RecipeMetadataDto metadata;

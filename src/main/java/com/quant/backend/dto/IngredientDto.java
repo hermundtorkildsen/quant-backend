@@ -9,7 +9,12 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class IngredientDto {
+    @jakarta.validation.constraints.PositiveOrZero
     private Double amount;
+
+    @jakarta.validation.constraints.AssertTrue
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isFiniteAmount() { return amount == null || Double.isFinite(amount); }
     private String unit;
     private String item;
     private String notes;

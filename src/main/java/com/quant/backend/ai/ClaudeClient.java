@@ -20,7 +20,10 @@ public class ClaudeClient {
     public ClaudeClient() {
         this.apiKey = System.getenv("ANTHROPIC_API_KEY");
         this.objectMapper = new ObjectMapper();
-        this.restTemplate = new RestTemplate();
+        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(10000);
+        factory.setReadTimeout(60000);
+        this.restTemplate = new RestTemplate(factory);
     }
 
     public boolean isConfigured() {
@@ -29,7 +32,6 @@ public class ClaudeClient {
 
     public String complete(String prompt) {
         if (!isConfigured()) {
-            System.err.println("ClaudeClient: ANTHROPIC_API_KEY not configured");
             return null;
         }
 
@@ -50,27 +52,22 @@ public class ClaudeClient {
             );
 
             if (responseJson == null) {
-                System.err.println("ClaudeClient: Received null response");
                 return null;
             }
 
             return parseResponse(responseJson);
         } catch (Exception e) {
-            System.err.println("ClaudeClient error: " + e.getMessage());
-            e.printStackTrace();
             return null;
         }
     }
 
     public String completeWithImage(String prompt, byte[] imageBytes, String mediaType) {
         if (!isConfigured()) {
-            System.err.println("ClaudeClient: ANTHROPIC_API_KEY not configured");
             return null;
         }
 
         try {
             String normalizedMediaType = normalizeMediaType(mediaType, imageBytes);
-            System.out.println("ClaudeClient image mediaType input=" + mediaType + ", normalized=" + normalizedMediaType);
             String requestBody = buildImageRequestBody(prompt, imageBytes, normalizedMediaType);
 
             HttpHeaders headers = new HttpHeaders();
@@ -87,14 +84,11 @@ public class ClaudeClient {
             );
 
             if (responseJson == null) {
-                System.err.println("ClaudeClient: Received null response");
                 return null;
             }
 
             return parseResponse(responseJson);
         } catch (Exception e) {
-            System.err.println("ClaudeClient image error: " + e.getMessage());
-            e.printStackTrace();
             return null;
         }
     }
@@ -155,7 +149,7 @@ public class ClaudeClient {
         return "image/jpeg";
     }
 
-    private String detectMediaTypeFromBytes(byte[] imageBytes) {
+    public static String detectMediaTypeFromBytes(byte[] imageBytes) {
         if (imageBytes == null || imageBytes.length < 12) {
             return null;
         }
@@ -204,7 +198,6 @@ public class ClaudeClient {
             String stopReason = root.path("stop_reason").asText();
             if ("max_tokens".equals(stopReason) || "refusal".equals(stopReason)
                     || "model_context_window_exceeded".equals(stopReason)) {
-                System.err.println("ClaudeClient: Incomplete response: " + stopReason);
                 return null;
             }
             JsonNode content = root.path("content");
@@ -219,10 +212,8 @@ public class ClaudeClient {
                     return answer.toString();
                 }
             }
-            System.err.println("ClaudeClient: Unexpected response structure");
             return null;
         } catch (Exception e) {
-            System.err.println("ClaudeClient: Failed to parse response - " + e.getMessage());
             return null;
         }
     }

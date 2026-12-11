@@ -16,7 +16,10 @@ public class AuthService {
     private final JwtService jwtService;
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
-    public AuthService(UserJpaRepository userRepo, JwtService jwtService) {
+    private final AdminAccess adminAccess;
+
+    public AuthService(UserJpaRepository userRepo, JwtService jwtService, AdminAccess adminAccess) {
+        this.adminAccess = adminAccess;
         this.userRepo = userRepo;
         this.jwtService = jwtService;
     }
@@ -27,7 +30,7 @@ public class AuthService {
         String username = req.getUsername() == null ? "" : req.getUsername().trim().toLowerCase();
         String password = req.getPassword();
 
-        if (email.isBlank() || password == null || password.length() < 10) {
+        if (email.isBlank() || password == null || password.length() < 10 || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
             throw new IllegalArgumentException("Invalid email or password");
         }
 
@@ -39,7 +42,7 @@ public class AuthService {
             throw new IllegalArgumentException("Username can only contain letters, numbers and underscore");
         }
 
-        if (userRepo.existsByEmailIgnoreCase(email)) {
+        if (adminAccess.isAdminEmail(email) || userRepo.existsByEmailIgnoreCase(email)) {
             throw new IllegalArgumentException("Email already in use");
         }
 
@@ -71,7 +74,7 @@ public class AuthService {
         UserEntity user = userRepo.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new IllegalArgumentException("Invalid credentials"));
 
-        if (!encoder.matches(req.getPassword(), user.getPasswordHash())) {
+        if (req.getPassword() == null || !encoder.matches(req.getPassword(), user.getPasswordHash())) {
             throw new IllegalArgumentException("Invalid credentials");
         }
 

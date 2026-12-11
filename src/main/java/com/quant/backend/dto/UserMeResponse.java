@@ -6,5 +6,6 @@ public record UserMeResponse(
         String email,
         String username,
         Instant createdAt,
-        Instant lastLoginAt
+        Instant lastLoginAt,
+        boolean admin
 ) {}

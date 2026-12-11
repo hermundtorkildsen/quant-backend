@@ -22,7 +22,12 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(Map.of(
                         "error", "bad_request",
-                        "message", ex.getMessage()
+                        "message", switch (String.valueOf(ex.getMessage())) {
+                            case "Invalid credentials", "Invalid username", "Invalid email or password",
+                                    "Username already taken", "Email already in use",
+                                    "Username can only contain letters, numbers and underscore" -> ex.getMessage();
+                            default -> "Invalid request";
+                        }
                 ));
     }
 

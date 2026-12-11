@@ -1,7 +1,8 @@
 server:
   port: 8080
   error:
-    include-message: always
+    include-message: never
+    include-stacktrace: never
 
 spring:
   servlet:
@@ -19,13 +20,13 @@ spring:
 
   h2:
     console:
-      enabled: true
+      enabled: false
       path: /h2-console
 
   jpa:
     hibernate:
       ddl-auto: ${SPRING_JPA_HIBERNATE_DDL_AUTO:validate}
-    show-sql: true
+    show-sql: false
     properties:
       hibernate:
         format_sql: true
@@ -33,12 +34,12 @@ spring:
 logging:
   level:
     root: INFO
-    org.hibernate.SQL: DEBUG
-    org.hibernate.type.descriptor.sql.BasicBinder: TRACE
+    org.hibernate.SQL: WARN
+    org.hibernate.type.descriptor.sql.BasicBinder: WARN
 
 quant:
   jwt:
-    secret: ${QUANT_JWT_SECRET:dev-secret-change-me-please-use-at-least-32-chars}
+    secret: ${QUANT_JWT_SECRET}
     issuer: quant
     accessTokenMinutes: 10080
   admin:

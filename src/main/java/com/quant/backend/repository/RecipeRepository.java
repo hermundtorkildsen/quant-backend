@@ -11,6 +11,8 @@ public interface RecipeRepository {
 
     Optional<RecipeDto> findByIdForUser(String userId, String id);
 
+    Optional<RecipeDto> lockForUser(String userId, String id);
+
     RecipeDto saveForUser(String userId, RecipeDto recipe);
 
     boolean deleteByIdForUser(String userId, String id);

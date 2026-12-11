@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-@RestController
+// Offline utility only. Deliberately not registered as a web controller.
 @RequestMapping("/debug")
 public class DebugMaintenanceController {
 

@@ -17,7 +17,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
 
-    public JwtAuthFilter(JwtService jwtService) {
+    private final UserJpaRepository users;
+
+    public JwtAuthFilter(JwtService jwtService, UserJpaRepository users) {
+        this.users = users;
         this.jwtService = jwtService;
     }
 
@@ -44,6 +47,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 String userId = claims.getSubject();
                 String email = claims.get("email", String.class);
 
+                if (claims.getExpiration() == null || userId == null || userId.isBlank()
+                        || email == null || email.isBlank()
+                        || !users.existsByIdAndEmailIgnoreCase(userId, email)) {
+                    throw new IllegalArgumentException("Invalid session");
+                }
                 QuantPrincipal principal = new QuantPrincipal(userId, email);
 
                 var authentication = new UsernamePasswordAuthenticationToken(
@@ -54,7 +62,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
                 SecurityContextHolder.getContext().setAuthentication(authentication);
 
-            } catch (Exception e) {
+            } catch (io.jsonwebtoken.JwtException | IllegalArgumentException e) {
                 // Invalid/expired token -> returner 401 (ikke fall gjennom silent)
                 SecurityContextHolder.clearContext();
                 JsonErrorWriter.write(response, 401, "unauthorized", "Invalid or expired token");

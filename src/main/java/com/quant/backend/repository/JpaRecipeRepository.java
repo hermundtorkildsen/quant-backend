@@ -3,6 +3,11 @@ package com.quant.backend.repository;
 import com.quant.backend.dto.*;
 import com.quant.backend.entity.*;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -14,7 +19,10 @@ public class JpaRecipeRepository implements RecipeRepository {
 
     private final RecipeJpaRepository jpaRepository;
 
-    public JpaRecipeRepository(RecipeJpaRepository jpaRepository) {
+    private final EntityManager entities;
+
+    public JpaRecipeRepository(RecipeJpaRepository jpaRepository, EntityManager entities) {
+        this.entities = entities;
         this.jpaRepository = jpaRepository;
     }
 
@@ -32,27 +40,45 @@ public class JpaRecipeRepository implements RecipeRepository {
     }
 
     @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public Optional<RecipeDto> lockForUser(String userId, String id) {
+        return Optional.ofNullable(entities.find(RecipeEntity.class, id, LockModeType.PESSIMISTIC_WRITE))
+                .filter(recipe -> userId.equals(recipe.getOwnerUserId()))
+                .map(this::entityToDto);
+    }
+
+    @Override
+    @Transactional
     public RecipeDto saveForUser(String userId, RecipeDto recipe) {
 
         if (recipe.getId() == null || recipe.getId().isEmpty()) {
             recipe.setId(UUID.randomUUID().toString());
         }
 
+        RecipeEntity existing = entities.find(RecipeEntity.class, recipe.getId(), LockModeType.PESSIMISTIC_WRITE);
+        if (existing != null && !userId.equals(existing.getOwnerUserId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipe not found");
+        }
         RecipeEntity entity = dtoToEntity(recipe);
-
-        // Alltid sett owner eksplisitt
         entity.setOwnerUserId(userId);
-
-        RecipeEntity saved = jpaRepository.save(entity);
-        return entityToDto(saved);
+        if (existing == null) {
+            // Insert only. A concurrent creator winning this ID cannot be overwritten by merge.
+            entities.persist(entity);
+            return entityToDto(entity);
+        }
+        entity.setCreatedAt(existing.getCreatedAt());
+        entity.setSharedFromUserId(existing.getSharedFromUserId());
+        entity.setSharedFromUsername(existing.getSharedFromUsername());
+        entity.setSharedOriginalRecipeId(existing.getSharedOriginalRecipeId());
+        return entityToDto(entities.merge(entity));
     }
 
     @Override
+    @Transactional
     public boolean deleteByIdForUser(String userId, String id) {
-        if (!jpaRepository.existsByIdAndOwnerUserId(id, userId)) {
-            return false;
-        }
-        jpaRepository.deleteById(id);
+        RecipeEntity existing = entities.find(RecipeEntity.class, id, LockModeType.PESSIMISTIC_WRITE);
+        if (existing == null || !userId.equals(existing.getOwnerUserId())) return false;
+        entities.remove(existing);
         return true;
     }
 
@@ -98,7 +124,7 @@ public class JpaRecipeRepository implements RecipeRepository {
                             ing.getNotes(),
                             ing.getSection()
                     ))
-                    .toList());
+                    .collect(java.util.stream.Collectors.toCollection(ArrayList::new)));
         }
 
         // ------------------
@@ -112,7 +138,7 @@ public class JpaRecipeRepository implements RecipeRepository {
                             step.getInstruction(),
                             step.getNotes()
                     ))
-                    .toList());
+                    .collect(java.util.stream.Collectors.toCollection(ArrayList::new)));
         }
 
         // ------------------

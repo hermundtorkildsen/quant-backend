@@ -5,9 +5,8 @@ import com.quant.backend.service.RecipeParserService;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
 
-@RestController
+// Offline utility only. Deliberately not registered as a web controller.
 @RequestMapping("/api/debug")
 public class DebugAiController {
 

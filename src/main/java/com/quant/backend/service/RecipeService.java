@@ -11,7 +11,7 @@ import com.quant.backend.entity.RecipeShareEntity;
 import com.quant.backend.repository.RecipeRepository;
 import com.quant.backend.repository.RecipeShareJpaRepository;
 import com.quant.backend.service.RecipeParserService;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -33,8 +33,6 @@ public class RecipeService {
     private final UserJpaRepository userRepo;
     private final RecipeShareJpaRepository recipeShareRepo;
 
-    @Value("${quant.allow-admin-mutations:false}")
-    private boolean allowAdminMutations; // (ikke brukt når admin er read-only)
 
     public RecipeService(RecipeRepository recipeRepository,
                          RecipeParserService recipeParserService,
@@ -66,6 +64,7 @@ public class RecipeService {
     // WRITE (admin er read-only, alltid 403)
     // ------------------------------------
 
+    @Transactional
     public RecipeDto saveRecipe(RecipeDto recipe) {
         ensureAdminReadOnly();
 
@@ -75,6 +74,20 @@ public class RecipeService {
         if (recipe.getCreatedAt() == null) {
             recipe.setCreatedAt(now);
         }
+
+        // Older clients omit the cover ID and can send stale reading statistics.
+        if (recipe.getId() != null && !recipe.getId().isBlank()) {
+            recipeRepository.lockForUser(currentUserId(), recipe.getId()).ifPresent(current -> {
+                if (recipe.getCoverImageId() == null) recipe.setCoverImageId(current.getCoverImageId());
+                recipe.setLastViewedAt(current.getLastViewedAt());
+                recipe.setViewCount(current.getViewCount());
+            });
+        }
+
+        // Only share acceptance may establish provenance. Updates preserve the database values.
+        recipe.setSharedFromUserId(null);
+        recipe.setSharedFromUsername(null);
+        recipe.setSharedOriginalRecipeId(null);
 
         // updatedAt settes alltid ved ekte "save/edit"
         recipe.setUpdatedAt(now);
@@ -87,6 +100,7 @@ public class RecipeService {
         return recipeRepository.deleteByIdForUser(currentUserId(), id);
     }
 
+    @Transactional
     public void shareRecipe(String recipeId, String toUsername, String message) {
         ensureAdminReadOnly();
 
@@ -94,11 +108,14 @@ public class RecipeService {
 
         // 1) finn original (må eies av avsender)
         final RecipeDto original = recipeRepository
-                .findByIdForUser(fromUserId, recipeId)
+                .lockForUser(fromUserId, recipeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipe not found"));
 
         // 2) finn mottaker
-        final UserEntity receiver = userRepo.findByUsername(toUsername)
+        if (toUsername == null || toUsername.isBlank() || (message != null && message.length() > 2000)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid share");
+        }
+        final UserEntity receiver = userRepo.findByUsername(toUsername.trim().toLowerCase(java.util.Locale.ROOT))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
         if (receiver.getId().equals(fromUserId)) {
@@ -132,13 +149,14 @@ public class RecipeService {
         recipeShareRepo.save(share);
     }
 
+    @Transactional
     public RecipeDto markViewed(String recipeId) {
         ensureAdminReadOnly();
 
         final String userId = currentUserId();
 
-        RecipeDto recipe = recipeRepository.findByIdForUser(userId, recipeId)
-                .orElseThrow(() -> new RuntimeException("Recipe not found"));
+        RecipeDto recipe = recipeRepository.lockForUser(userId, recipeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipe not found"));
 
         recipe.setLastViewedAt(LocalDateTime.now());
         Integer vc = recipe.getViewCount() != null ? recipe.getViewCount() : 0;
@@ -147,13 +165,14 @@ public class RecipeService {
         return recipeRepository.saveForUser(userId, recipe);
     }
 
+    @Transactional
     public RecipeDto setFavorite(String recipeId, boolean favorite) {
         ensureAdminReadOnly();
 
         final String userId = currentUserId();
 
-        RecipeDto recipe = recipeRepository.findByIdForUser(userId, recipeId)
-                .orElseThrow(() -> new RuntimeException("Recipe not found"));
+        RecipeDto recipe = recipeRepository.lockForUser(userId, recipeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipe not found"));
 
         recipe.setFavorite(favorite);
         recipe.setFavoritedAt(favorite ? LocalDateTime.now() : null);
@@ -161,13 +180,14 @@ public class RecipeService {
         return recipeRepository.saveForUser(userId, recipe);
     }
 
+    @Transactional
     public RecipeDto setPinned(String recipeId, boolean pinned) {
         ensureAdminReadOnly();
 
         final String userId = currentUserId();
 
-        RecipeDto recipe = recipeRepository.findByIdForUser(userId, recipeId)
-                .orElseThrow(() -> new RuntimeException("Recipe not found"));
+        RecipeDto recipe = recipeRepository.lockForUser(userId, recipeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipe not found"));
 
         recipe.setPinned(pinned);
         recipe.setPinnedAt(pinned ? LocalDateTime.now() : null);
@@ -175,6 +195,7 @@ public class RecipeService {
         return recipeRepository.saveForUser(userId, recipe);
     }
 
+    @Transactional
     public RecipeDto setCoverImage(String recipeId, String coverImageId) {
         ensureAdminReadOnly();
 
@@ -184,8 +205,8 @@ public class RecipeService {
 
         final String userId = currentUserId();
 
-        RecipeDto recipe = recipeRepository.findByIdForUser(userId, recipeId)
-                .orElseThrow(() -> new RuntimeException("Recipe not found"));
+        RecipeDto recipe = recipeRepository.lockForUser(userId, recipeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipe not found"));
 
         recipe.setCoverImageId(normalized);
         return recipeRepository.saveForUser(userId, recipe);
@@ -196,79 +217,38 @@ public class RecipeService {
     // ------------------------
 
     public RecipeDto importRecipeFromText(ImportRecipeRequestDto request) {
-
-        RecipeDto aiRecipe = recipeParserService.parseToRecipe(
-                request.getText(),
-                request.getSourceUrl()
-        );
-
-        if (aiRecipe != null) {
-            if (aiRecipe.getDescription() == null || aiRecipe.getDescription().isBlank()) {
-                aiRecipe.setDescription(
-                        "Beskrivelse ikke funnet i teksten. Rediger gjerne denne oppskriften."
-                );
-            }
-            return aiRecipe;
+        String text = request.getText();
+        if (text == null || text.isBlank() || text.length() > 50000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid recipe text");
         }
-
-        System.err.println("RecipeService: AI parsing failed, using stub fallback");
-
-        return RecipeDto.builder()
-                .id(UUID.randomUUID().toString())
-                .title("Imported: " +
-                        request.getText().substring(0,
-                                Math.min(50, request.getText().length())))
-                .description(request.getText())
-                .servings(4)
-                .ingredients(new ArrayList<>())
-                .steps(new ArrayList<>())
-                .metadata(RecipeMetadataDto.builder()
-                        .sourceUrl(request.getSourceUrl())
-                        .importMethod("stub")
-                        .categories(new ArrayList<>())
-                        .build())
-                .build();
+        return preview(recipeParserService.parseToRecipe(text, request.getSourceUrl()));
     }
 
     public RecipeDto importRecipeFromImage(MultipartFile image) {
-        RecipeDto aiRecipe = recipeParserService.parseImageToRecipe(image);
-
-        if (aiRecipe != null) {
-            if (aiRecipe.getDescription() == null || aiRecipe.getDescription().isBlank()) {
-                aiRecipe.setDescription(
-                        "Beskrivelse ikke funnet i bildet. Rediger gjerne denne oppskriften."
-                );
-            }
-            return aiRecipe;
-        }
-
-        System.err.println("RecipeService: AI image parsing failed, returning null");
-        return null;
+        return preview(recipeParserService.parseImageToRecipe(image));
     }
 
     public RecipeDto importRecipeFromFile(MultipartFile file) {
-        if (file == null || file.isEmpty()) {
-            return null;
-        }
-
-        RecipeDto aiRecipe = recipeParserService.parseFileToRecipe(file);
-
-        if (aiRecipe != null) {
-            if (aiRecipe.getDescription() == null || aiRecipe.getDescription().isBlank()) {
-                aiRecipe.setDescription(
-                        "Beskrivelse ikke funnet i filen. Rediger gjerne denne oppskriften."
-                );
-            }
-            return aiRecipe;
-        }
-
-        System.err.println("RecipeService: file parsing failed, returning null");
-        return null;
+        return preview(recipeParserService.parseFileToRecipe(file));
     }
 
-    // ------------------------
-    // Helpers
-    // ------------------------
+    private RecipeDto preview(RecipeDto draft) {
+        if (draft == null || draft.getTitle() == null || draft.getTitle().isBlank()
+                || draft.getIngredients() == null || draft.getIngredients().isEmpty()
+                || draft.getIngredients().stream().anyMatch(i -> i == null || i.getItem() == null
+                    || i.getItem().isBlank() || (i.getAmount() != null &&
+                    (!Double.isFinite(i.getAmount()) || i.getAmount() < 0)))
+                || draft.getSteps() == null || draft.getSteps().stream().anyMatch(step ->
+                    step == null || step.getInstruction() == null || step.getInstruction().isBlank())) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Check recipe input");
+        }
+        // The parser supplies content only, never an existing database identity.
+        int index = 1;
+        for (var step : draft.getSteps()) step.setStep(index++);
+        return RecipeDto.builder().id(UUID.randomUUID().toString())
+                .title(draft.getTitle()).description(draft.getDescription()).servings(draft.getServings())
+                .ingredients(draft.getIngredients()).steps(draft.getSteps()).metadata(draft.getMetadata()).build();
+    }
 
     private void ensureAdminReadOnly() {
         if (isAdmin()) {
