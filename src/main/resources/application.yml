@@ -1,5 +1,5 @@
 server:
-  port: 8080
+  port: ${PORT:8080}
   error:
     include-message: never
     include-stacktrace: never
@@ -35,6 +35,9 @@ logging:
   level:
     root: INFO
     org.hibernate.SQL: WARN
+    # PostgreSQL constraint details can include private row values.
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
+    org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver: ERROR
     org.hibernate.type.descriptor.sql.BasicBinder: WARN
 
 quant:

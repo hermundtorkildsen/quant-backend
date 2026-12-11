@@ -59,6 +59,80 @@ class QuantAccessTest {
         return "Bearer " + call("POST", "/api/auth/register", null, credentials(name), 200).get("token").asText();
     }
 
+    @Test void onlyPublicLivenessAndAuthenticationAreAllowed() throws Exception {
+        var health = call("GET", "/api/health", null, null, 200);
+        assertEquals("ok", health.path("status").asText());
+        assertEquals(2, health.size());
+        for (String path : new String[]{"/api/users/me", root, "/api/shares/inbox",
+                "/api/shares/inbox/count", "/api/health/private"}) {
+            call("GET", path, null, null, 401);
+        }
+        for (String path : new String[]{"/api/health", root, root + "/import-text", root + "/import-image",
+                root + "/import-file", root + "/x/share", "/api/shares/x/accept", "/api/shares/x/decline",
+                "/api/debug/parse-test", "/api/debug/parse-recipe"}) {
+            call("POST", path, null, Map.of(), 401);
+        }
+        call("DELETE", "/debug/users/random", null, null, 401);
+        call("DELETE", root + "/x", null, null, 401);
+        call("PUT", root + "/x/pin", null, Map.of(), 401);
+        assertEquals(0, users.count());
+        verifyNoInteractions(ai);
+    }
+
+    @Test void rejectsInvalidSigningConfigurationWithoutEchoingIt() {
+        for (String secret : new String[]{"", "test-only", " ".repeat(64), "a".repeat(64), "trailing ".repeat(8)}) {
+            var error = assertThrows(IllegalStateException.class, () -> new JwtService(secret, "quant", 60));
+            if (!secret.isBlank()) assertFalse(error.getMessage().contains(secret));
+        }
+        assertThrows(IllegalStateException.class, () -> new JwtService(password, "", 60));
+        assertThrows(IllegalStateException.class, () -> new JwtService(password, "quant", 0));
+    }
+
+    @Test void signedClaimsMustMatchAccountIssuerAndCurrentKey() throws Exception {
+        String original = register("alice");
+        var user = users.findByUsername("alice").orElseThrow();
+        var rotated = new JwtService(UUID.randomUUID().toString(), jwt.getIssuer(), 60);
+        call("GET", root, "Bearer " + rotated.createToken(user.getId(), user.getEmail()), null, 401);
+        call("GET", root, "Bearer " + jwt.createToken(user.getId(), "another@example.test"), null, 401);
+        String wrongIssuer = Jwts.builder().issuer("other").subject(user.getId()).claim("email", user.getEmail())
+                .expiration(new Date(System.currentTimeMillis() + 60000)).signWith(jwt.getKey()).compact();
+        call("GET", root, "Bearer " + wrongIssuer, null, 401);
+        call("GET", root, original, null, 200);
+    }
+
+    @Test void malformedBodiesDoNotEchoInput(org.springframework.boot.test.system.CapturedOutput output) throws Exception {
+        var response = api.perform(post(root).header("Authorization", register("alice"))
+                .contentType("application/json").content("{\"servings\":\"sensitive-test-marker\"}"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse();
+        assertFalse(response.getContentAsString().contains("sensitive-test-marker"));
+        assertFalse(output.getAll().contains("sensitive-test-marker"));
+    }
+
+    @Test void noDefaultAccountOrMaintenanceHandlers(@Autowired org.springframework.context.ApplicationContext context) {
+        assertTrue(context.getBeansOfType(org.springframework.security.core.userdetails.UserDetailsService.class).isEmpty());
+        var routes = context.getBean("requestMappingHandlerMapping",
+                org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping.class);
+        assertTrue(routes.getHandlerMethods().keySet().stream()
+                .flatMap(mapping -> mapping.getPatternValues().stream())
+                .noneMatch(path -> path.startsWith("/debug") || path.startsWith("/api/debug")));
+    }
+
+    @Test void allowlistedAccountCanReadButCannotChangeRecipes() throws Exception {
+        String owner = register("owner");
+        call("POST", root, owner, Map.of("id", "test", "title", "Original"), 200);
+        var now = java.time.Instant.now();
+        var admin = users.saveAndFlush(new com.quant.backend.auth.UserEntity(UUID.randomUUID().toString(),
+                "reader", "reserved@example.test", "unused", now, now));
+        String token = "Bearer " + jwt.createToken(admin.getId(), admin.getEmail());
+        assertTrue(call("GET", "/api/users/me", token, null, 200).path("admin").asBoolean());
+        call("GET", root + "/test", token, null, 200);
+        call("POST", root, token, Map.of("id", "test", "title", "Modified"), 403);
+        call("DELETE", root + "/test", token, null, 403);
+        call("PUT", root + "/test/pin", token, Map.of("pinned", true), 403);
+        call("GET", "/debug/users", token, null, 403);
+        assertEquals("Original", call("GET", root + "/test", owner, null, 200).path("title").asText());
+    }
+
     @Test void restrictedRoutesAndSessions() throws Exception {
         String a = register("chef1");
         String ordinary = register("admin");

@@ -23,6 +23,14 @@ public class JwtService {
             @Value("${quant.jwt.issuer}") String issuer,
             @Value("${quant.jwt.accessTokenMinutes}") long accessTokenMinutes
     ) {
+        if (secret == null || secret.isBlank() || !secret.equals(secret.strip())
+                || secret.getBytes(StandardCharsets.UTF_8).length < 32
+                || secret.codePoints().distinct().count() < 8) {
+            throw new IllegalStateException("Configure QUANT_JWT_SECRET with at least 32 random bytes");
+        }
+        if (issuer == null || issuer.isBlank() || accessTokenMinutes <= 0) {
+            throw new IllegalStateException("Invalid JWT issuer or lifetime");
+        }
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.issuer = issuer;
         this.accessTokenMinutes = accessTokenMinutes;
