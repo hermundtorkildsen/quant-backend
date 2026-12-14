@@ -12,7 +12,7 @@ import org.springframework.http.HttpMethod;
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, JwtService jwtService, UserJpaRepository users) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, JwtService jwtService, UserJpaRepository users, ImportQuota importQuota) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
                 .httpBasic(h -> h.disable())
@@ -31,7 +31,8 @@ public class SecurityConfig {
                 .addFilterBefore(
                         new JwtAuthFilter(jwtService, users),
                         org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class
-                );
+                ).addFilterAfter(new ImportRequestFilter(importQuota),
+                        org.springframework.security.web.access.intercept.AuthorizationFilter.class);
 
         return http.build();
     }

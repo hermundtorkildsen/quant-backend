@@ -13,12 +13,36 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import jakarta.annotation.PreDestroy;
+import org.springframework.http.HttpStatus;
 
 @Service
 public class RecipeParserService {
 
+    private static final int MAX_TEXT = 50_000;
+    private static final long MAX_DOCUMENT = 5L * 1024 * 1024;
+    private static final long MAX_DOCX_EXPANDED = 20L * 1024 * 1024;
+    private static final int MAX_PDF_PAGES = 25;
     private final ClaudeClient claudeClient;
     private final ObjectMapper objectMapper;
+    // No queue: a timed-out parser cannot create a backlog of uploaded documents.
+    private final ThreadPoolExecutor documentWorkers = new ThreadPoolExecutor(
+            0, 2, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), task -> {
+                var worker = new Thread(task, "quant-document-import");
+                worker.setDaemon(true);
+                return worker;
+            });
+
+    @PreDestroy
+    void stopDocumentWorkers() {
+        documentWorkers.shutdownNow();
+    }
 
     public RecipeParserService(ClaudeClient claudeClient) {
         this.claudeClient = claudeClient;
@@ -31,7 +55,7 @@ public class RecipeParserService {
         }
 
         String normalizedRecipeText = normalizeRecipeText(recipeText);
-        if (normalizedRecipeText == null || normalizedRecipeText.isEmpty() || normalizedRecipeText.length() > 50000) {
+        if (normalizedRecipeText == null || normalizedRecipeText.isEmpty() || normalizedRecipeText.length() > MAX_TEXT) {
             return null;
         }
 
@@ -236,7 +260,7 @@ public class RecipeParserService {
     }
 
     public String parseImageRaw(MultipartFile imageFile) {
-        if (imageFile == null || imageFile.isEmpty()) {
+        if (imageFile == null || imageFile.isEmpty() || imageFile.getSize() > MAX_DOCUMENT) {
             return null;
         }
 
@@ -378,7 +402,7 @@ public class RecipeParserService {
     }
 
     public RecipeDto parseImageToRecipe(MultipartFile imageFile) {
-        if (imageFile == null || imageFile.isEmpty()) {
+        if (imageFile == null || imageFile.isEmpty() || imageFile.getSize() > MAX_DOCUMENT) {
             return null;
         }
 
@@ -413,32 +437,38 @@ public class RecipeParserService {
         }
     }
 
-    public String extractTextFromFile(MultipartFile file) {
-        if (file == null || file.isEmpty()) {
-            return null;
-        }
-
+    private String extractTextFromFile(String originalFilename, byte[] bytes) {
         try {
-            String originalFilename = file.getOriginalFilename();
             String lowerName = originalFilename != null ? originalFilename.toLowerCase() : "";
 
 
             if (lowerName.endsWith(".txt")) {
-                if (file.getSize() > 200000) return null;
+                if (bytes.length > 200000) return null;
                 String text = StandardCharsets.UTF_8.newDecoder()
-                        .decode(java.nio.ByteBuffer.wrap(file.getBytes())).toString();
+                        .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
                 return text.indexOf(0) >= 0 ? null : text;
             }
 
             if (lowerName.endsWith(".pdf")) {
-                try (var pdf = Loader.loadPDF(file.getBytes())) {
-                    PDFTextStripper stripper = new PDFTextStripper();
-                    return stripper.getText(pdf);
+                try (var pdf = Loader.loadPDF(bytes)) {
+                    if (pdf.getNumberOfPages() > MAX_PDF_PAGES) return null;
+                    var text = new StringBuilder();
+                    new PDFTextStripper().writeText(pdf, new java.io.Writer() {
+                        @Override public void write(char[] chars, int offset, int length) throws java.io.IOException {
+                            if (length > MAX_TEXT - text.length()) throw new java.io.IOException("Text limit");
+                            text.append(chars, offset, length);
+                        }
+                        @Override public void flush() {}
+                        @Override public void close() {}
+                    });
+                    return text.toString();
                 }
             }
 
             if (lowerName.endsWith(".docx")) {
-                try (ByteArrayInputStream inputStream = new ByteArrayInputStream(file.getBytes());
+                byte[] archive = bytes;
+                if (!boundedDocx(archive)) return null;
+                try (ByteArrayInputStream inputStream = new ByteArrayInputStream(archive);
                      XWPFDocument document = new XWPFDocument(inputStream);
                      XWPFWordExtractor extractor = new XWPFWordExtractor(document)) {
                     return extractor.getText();
@@ -452,30 +482,64 @@ public class RecipeParserService {
     }
 
     public RecipeDto parseFileToRecipe(MultipartFile file) {
-        if (file == null || file.isEmpty()) {
+        if (file == null || file.isEmpty() || file.getSize() > MAX_DOCUMENT) {
             return null;
         }
 
+        String extractedText = extractWithinDeadline(file);
+        return extractedText == null ? null : parseToRecipe(extractedText, null);
+    }
+
+    private String extractWithinDeadline(MultipartFile file) {
+        // Copy before handing off: servlet temporary files belong to the request.
+        final byte[] bytes;
         try {
-            String extractedText = extractTextFromFile(file);
-            if (extractedText == null || extractedText.trim().isEmpty()) {
-                return null;
-            }
-
-            String normalizedExtractedText = normalizeRecipeText(extractedText);
-            if (normalizedExtractedText == null || normalizedExtractedText.isEmpty()) {
-                return null;
-            }
-
-
-            return parseToRecipe(normalizedExtractedText, null);
-        } catch (Exception e) {
+            bytes = file.getBytes();
+        } catch (java.io.IOException e) {
+            return null;
+        }
+        final String filename = file.getOriginalFilename();
+        final java.util.concurrent.Future<String> work;
+        try {
+            work = documentWorkers.submit(() -> extractTextFromFile(filename, bytes));
+        } catch (RejectedExecutionException e) {
+            throw new DocumentImportException(HttpStatus.SERVICE_UNAVAILABLE, "import_document_busy",
+                    "Dokumentimport er opptatt. Prøv igjen om litt.");
+        }
+        try {
+            return work.get(8, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            work.cancel(true);
+            throw new DocumentImportException(HttpStatus.GATEWAY_TIMEOUT, "import_document_timeout",
+                    "Dokumentet tok for lang tid å lese. Prøv med færre sider eller lim inn teksten.");
+        } catch (InterruptedException e) {
+            work.cancel(true);
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException e) {
             return null;
         }
     }
 
+    private static boolean boundedDocx(byte[] archive) throws java.io.IOException {
+        try (var zip = new java.util.zip.ZipInputStream(new ByteArrayInputStream(archive))) {
+            byte[] buffer = new byte[8192];
+            int entries = 0;
+            long expanded = 0;
+            while (zip.getNextEntry() != null) {
+                if (++entries > 200) return false;
+                int count;
+                while ((count = zip.read(buffer)) != -1) {
+                    expanded += count;
+                    if (expanded > MAX_DOCX_EXPANDED) return false;
+                }
+            }
+            return entries > 0;
+        }
+    }
+
     private String normalizeRecipeText(String input) {
-        if (input == null) {
+        if (input == null || input.length() > MAX_TEXT) {
             return null;
         }
 

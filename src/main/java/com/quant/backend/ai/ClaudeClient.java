@@ -2,94 +2,63 @@ package com.quant.backend.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.beans.factory.annotation.Value;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 import java.util.Base64;
 
 @Component
 public class ClaudeClient {
 
-    private final RestTemplate restTemplate;
-    private final String apiKey;
-    private final ObjectMapper objectMapper;
+    private static final URI ENDPOINT = URI.create("https://api.anthropic.com/v1/messages");
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(8))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+    private final String apiKey = System.getenv("ANTHROPIC_API_KEY");
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public ClaudeClient() {
-        this.apiKey = System.getenv("ANTHROPIC_API_KEY");
-        this.objectMapper = new ObjectMapper();
-        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(10000);
-        factory.setReadTimeout(60000);
-        this.restTemplate = new RestTemplate(factory);
-    }
+    @Value("${quant.imports.provider-timeout:40s}")
+    private Duration timeout = Duration.ofSeconds(40);
 
     public boolean isConfigured() {
-        return apiKey != null && !apiKey.isEmpty();
+        return apiKey != null && !apiKey.isBlank();
     }
 
     public String complete(String prompt) {
-        if (!isConfigured()) {
-            return null;
-        }
-
-        try {
-            String requestBody = buildTextRequestBody(prompt);
-
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("x-api-key", apiKey != null ? apiKey : "");
-            headers.set("anthropic-version", "2023-06-01");
-
-            HttpEntity<String> entity = new HttpEntity<>(requestBody, headers);
-
-            String responseJson = restTemplate.postForObject(
-                    "https://api.anthropic.com/v1/messages",
-                    entity,
-                    String.class
-            );
-
-            if (responseJson == null) {
-                return null;
-            }
-
-            return parseResponse(responseJson);
-        } catch (Exception e) {
-            return null;
-        }
+        return isConfigured() ? request(buildTextRequestBody(prompt)) : null;
     }
 
     public String completeWithImage(String prompt, byte[] imageBytes, String mediaType) {
-        if (!isConfigured()) {
-            return null;
-        }
+        if (!isConfigured()) return null;
+        return request(buildImageRequestBody(prompt, imageBytes, normalizeMediaType(mediaType, imageBytes)));
+    }
 
+    private String request(String body) {
+        var request = HttpRequest.newBuilder(ENDPOINT)
+                .timeout(timeout)
+                .header("Content-Type", "application/json")
+                .header("x-api-key", apiKey)
+                .header("anthropic-version", "2023-06-01")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        var pending = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
-            String normalizedMediaType = normalizeMediaType(mediaType, imageBytes);
-            String requestBody = buildImageRequestBody(prompt, imageBytes, normalizedMediaType);
-
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("x-api-key", apiKey != null ? apiKey : "");
-            headers.set("anthropic-version", "2023-06-01");
-
-            HttpEntity<String> entity = new HttpEntity<>(requestBody, headers);
-
-            String responseJson = restTemplate.postForObject(
-                    "https://api.anthropic.com/v1/messages",
-                    entity,
-                    String.class
-            );
-
-            if (responseJson == null) {
-                return null;
-            }
-
-            return parseResponse(responseJson);
-        } catch (Exception e) {
+            var response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return response.statusCode() == 200 ? parseResponse(response.body()) : null;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
             return null;
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ex) {
+            return null;
+        } finally {
+            if (!pending.isDone()) pending.cancel(true);
         }
     }
 

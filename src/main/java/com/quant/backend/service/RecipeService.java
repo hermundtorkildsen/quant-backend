@@ -221,7 +221,7 @@ public class RecipeService {
         if (text == null || text.isBlank() || text.length() > 50000) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid recipe text");
         }
-        return preview(recipeParserService.parseToRecipe(text, request.getSourceUrl()));
+        return preview(recipeParserService.parseToRecipe(text, RecipeSourceUrl.validate(request.getSourceUrl())));
     }
 
     public RecipeDto importRecipeFromImage(MultipartFile image) {

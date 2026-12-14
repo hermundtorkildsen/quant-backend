@@ -29,7 +29,8 @@ import static org.mockito.Mockito.*;
         "spring.datasource.url=jdbc:h2:mem:audit;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
         "spring.datasource.username=sa", "spring.datasource.password=",
         "spring.jpa.hibernate.ddl-auto=create-drop", "spring.flyway.enabled=false",
-        "quant.jwt.secret=${random.uuid}${random.uuid}", "quant.admin.emails=reserved@example.test"
+        "quant.jwt.secret=${random.uuid}${random.uuid}", "quant.admin.emails=reserved@example.test",
+        "quant.imports.account-per-minute=10", "quant.imports.account-per-day=100"
 })
 @AutoConfigureMockMvc(printOnlyOnFailure = false, print = org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
 @Transactional
@@ -227,6 +228,35 @@ class QuantAccessTest {
         call("POST",root+"/import-text",a,Map.of("text","private-input-sentinel"),422);
         assertFalse(output.getAll().contains("private-input-sentinel"));
         assertFalse(output.getAll().contains("private-response-sentinel"));
+    }
+
+    @Test void importBudgetCoversAllRoutesAndIgnoresForwardedIdentity() throws Exception {
+        var token = register("budgetuser");
+        var requestBody = json.writeValueAsBytes(Map.of("text", "Recipe"));
+        for (int i = 0; i < 10; i++) {
+            api.perform(post(root+"/import-text").header("Authorization", token)
+                    .header("X-Forwarded-For", "192.0.2."+i)
+                    .contentType("application/json").content(requestBody))
+                    .andExpect(status().isUnprocessableEntity());
+        }
+        var response = api.perform(multipart(root+"/import-file")
+                    .file(new MockMultipartFile("file", "test.txt", "text/plain", new byte[]{1}))
+                    .header("Authorization", token).header("X-Forwarded-For", "198.51.100.1"))
+                    .andExpect(status().isTooManyRequests()).andReturn().getResponse();
+        assertEquals("import_rate_limit", json.readTree(response.getContentAsByteArray()).path("error").asText());
+        assertTrue(Integer.parseInt(response.getHeader("Retry-After")) > 0);
+        var second = register("secondbudget");
+        call("POST", root+"/import-text", second, Map.of("text", "Recipe"), 422);
+    }
+
+    @Test void importRejectsOversizeAndInvalidSourceBeforeProviderUse() throws Exception {
+        var token = register("urltester");
+        call("POST", root+"/import-text", token, Map.of("text", "x".repeat(330_000)), 413);
+        for (String invalid : new String[]{"file:///recipe", "http://localhost/recipe",
+                "http://127.0.0.1/recipe", "https://someone@example.test/recipe"}) {
+            call("POST", root+"/import-text", token, Map.of("text", "test", "source_url", invalid), 400);
+        }
+        verifyNoInteractions(ai);
     }
 
     @Test void previewsUseFreshIdsAndRejectInvalidInput() throws Exception {

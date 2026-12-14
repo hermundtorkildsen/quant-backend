@@ -26,6 +26,19 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(Map.of("error", "bad_request", "message", "Invalid request"));
     }
 
+    @ExceptionHandler(com.quant.backend.service.DocumentImportException.class)
+    public ResponseEntity<Map<String, String>> handleDocumentLimit(
+            com.quant.backend.service.DocumentImportException error) {
+        return ResponseEntity.status(error.getStatusCode())
+                .body(Map.of("error", error.code(), "message", error.getReason()));
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<Map<String, String>> handleOversizeUpload() {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(Map.of("error", "import_too_large", "message", "Filen er for stor. Maks 5 MB."));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, Object>> handleIllegalArgument(IllegalArgumentException ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)

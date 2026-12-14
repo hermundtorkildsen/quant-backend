@@ -1,5 +1,8 @@
 server:
   port: ${PORT:8080}
+  tomcat:
+    connection-timeout: 10s
+    max-swallow-size: 6MB
   error:
     include-message: never
     include-stacktrace: never
@@ -7,8 +10,8 @@ server:
 spring:
   servlet:
     multipart:
-      max-file-size: 20MB
-      max-request-size: 20MB
+      max-file-size: 5MB
+      max-request-size: 6MB
   flyway:
     enabled: ${SPRING_FLYWAY_ENABLED:false}
     baseline-on-migrate: true
@@ -50,3 +53,10 @@ quant:
   allow-admin-mutations: false
 
 
+
+  imports:
+    account-per-minute: ${QUANT_IMPORT_ACCOUNT_PER_MINUTE:4}
+    account-per-day: ${QUANT_IMPORT_ACCOUNT_PER_DAY:25}
+    global-per-day: ${QUANT_IMPORT_GLOBAL_PER_DAY:120}
+    max-concurrent: ${QUANT_IMPORT_MAX_CONCURRENT:3}
+    provider-timeout: ${QUANT_IMPORT_PROVIDER_TIMEOUT:40s}
