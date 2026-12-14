@@ -142,7 +142,8 @@ public class RecipeParserService {
     - servings:
       - Integer or null.
       - Parse from phrases like "4 porsjoner", "serves 2", "til 6 personer".
-      - If you are unsure, use null.
+      - A number of pieces, loaves, or batches is a yield, not automatically a serving count.
+    - If a number of people or servings is not stated or clearly identified, use null.
 
     - ingredients (array):
       - Try to extract one ingredient per logical line.

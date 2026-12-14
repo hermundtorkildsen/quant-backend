@@ -16,7 +16,7 @@ class RecipePageContentTest {
                   "@graph":[{"@type":"WebPage"},{"@type":["Thing","Recipe"],
                     "name":"Løksuppe","recipeYield":["4 porsjoner","1 gryte"],
                     "recipeIngredient":["2 løk",{"@type":"PropertyValue","value":"1/2","unitText":"ts","name":"salt"}],
-                    "recipeInstructions":[{"@type":"HowToSection","itemListElement":[
+                    "recipeInstructions":[{"@type":"HowToSection","name":"Valgfritt tilbehør","itemListElement":[
                       {"@type":"HowToStep","text":"Kutt løk."},{"@type":"HowToStep","text":"Kok."}]}]
                   }]
                 }</script><p>Do not use this paragraph.</p>
@@ -24,6 +24,7 @@ class RecipePageContentTest {
         assertTrue(result.contains("4 porsjoner"));
         assertTrue(result.contains("2 løk"));
         assertTrue(result.contains("1/2 ts salt"));
+        assertTrue(result.indexOf("Valgfritt tilbehør") < result.indexOf("Kutt løk."));
         assertTrue(result.indexOf("Kutt løk.") < result.indexOf("Kok."));
         assertFalse(result.contains("should-not-execute"));
         assertFalse(result.contains("Do not use"));
@@ -37,10 +38,27 @@ class RecipePageContentTest {
                 </main></body></html>
                 """);
         assertTrue(text.contains("0,5 ts salt"));
+        assertTrue(text.startsWith("Oppskrift: Suppe\n"));
         assertTrue(text.contains("Kutt løken."));
         assertFalse(text.contains("Menu"));
         assertEquals("recipe_not_found_on_page", assertThrows(UrlImportException.class,
                 () -> extract("<main><h1>En side</h1><p>Kontakt oss</p></main>")).code());
+    }
+
+    @Test void keepsTableQuantitiesTogetherAndAcceptsProcedureHeadings() {
+        String result = extract("""
+                <html><title>Waffles | Example</title><body><h2>Overview</h2><main>
+                <header><h1>Waffles</h1></header>
+                <span class="servings-value">4</span>
+                <h2>Ingredients</h2><table><tr><td>2 dl</td><td>flour</td></tr>
+                <tr><td>1/2 tsp</td><td>salt</td></tr></table>
+                <h2>Procedure</h2><ol><li>Mix the ingredients.</li><li>Bake.</li></ol>
+                <div id="comments">Unrelated reader recipe</div></main></body></html>
+                """);
+        assertTrue(result.startsWith("Oppskrift: Waffles\nPorsjoner / recipe yield: 4"));
+        assertTrue(result.contains("2 dl flour"));
+        assertTrue(result.contains("1/2 tsp salt"));
+        assertFalse(result.contains("Unrelated reader recipe"));
     }
 
     private String extract(String html) {

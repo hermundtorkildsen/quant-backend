@@ -24,7 +24,7 @@ class RecipePageContent {
     private static final Pattern INGREDIENT_MARKER =
             Pattern.compile("(?im)^\\s*(ingredients?|ingredienser|ingredienser til|du trenger)\\b");
     private static final Pattern METHOD_MARKER =
-            Pattern.compile("(?im)^\\s*(instructions?|directions?|method|preparation|fremgangsmåte|slik gjør du|tilberedning|framgangsmåte)\\b");
+            Pattern.compile("(?im)^\\s*(instructions?|directions?|method|preparation|procedure|fremgangsmåte|slik gjør du|tilberedning|framgangsmåte)\\b");
     private final ObjectMapper json = new ObjectMapper();
 
     RecipePageContent() {
@@ -69,13 +69,23 @@ class RecipePageContent {
             }
         }
 
-        document.select("script,style,noscript,template,iframe,svg,nav,header,footer,aside,form").remove();
+        Element heading = document.selectFirst("h1");
+        document.select("script,style,noscript,template,iframe,svg,nav,header,footer,aside,form,"
+                + "#comments,.comments-area,.comment-respond,.mw-editsection,[role=navigation]").remove();
         var main = document.selectFirst("article, main, [role=main]");
         String visible = visibleText(main == null ? document.body() : main);
         if (!INGREDIENT_MARKER.matcher(visible).find() || !METHOD_MARKER.matcher(visible).find()) {
             throw UrlImportException.notRecipe();
         }
-        return bounded("Oppskrift: " + clean(document.title()) + "\n" + visible);
+        Element scope = main == null ? document.body() : main;
+        if (heading == null) heading = scope.selectFirst("[itemprop=name]");
+        String title = heading == null ? clean(document.title()) : clean(heading.text());
+        Element servings = scope.selectFirst("[itemprop=recipeYield], .servings-value");
+        String yield = servings == null ? "" : clean(servings.hasAttr("content")
+                ? servings.attr("content") : servings.text());
+        return bounded("Oppskrift: " + title
+                + (yield.isBlank() ? "" : "\nPorsjoner / recipe yield: " + yield)
+                + "\n" + visible);
     }
 
     private static JsonNode recipeNode(JsonNode node, int depth) {
@@ -114,6 +124,8 @@ class RecipePageContent {
         }
         if (node.isObject()) {
             if (node.has("itemListElement")) {
+                String section = scalar(node.path("name"));
+                if (!section.isBlank()) result.add(section + ":");
                 flatten(node.path("itemListElement"), result, depth + 1);
                 return;
             }
@@ -125,13 +137,28 @@ class RecipePageContent {
                 flatten(node.path("text"), result, depth + 1);
                 return;
             }
-            String quantity = String.join(" ", scalar(node.path("value")), scalar(node.path("unitText")),
-                    scalar(node.path("name"))).strip();
+            String unit = scalar(node.path("unitText"));
+            if (unit.isBlank()) unit = unitFromCode(scalar(node.path("unitCode")));
+            String quantity = java.util.stream.Stream.of(scalar(node.path("value")), unit, scalar(node.path("name")))
+                    .filter(part -> !part.isBlank()).collect(java.util.stream.Collectors.joining(" "));
             if (!quantity.isBlank()) result.add(quantity);
             return;
         }
         String value = scalar(node);
         if (!value.isBlank()) result.add(value);
+    }
+
+    private static String unitFromCode(String code) {
+        return switch (code.toUpperCase(Locale.ROOT)) {
+            case "GRM" -> "g";
+            case "KGM" -> "kg";
+            case "MLT" -> "ml";
+            case "CLT" -> "cl";
+            case "DLT" -> "dl";
+            case "LTR" -> "l";
+            case "G21" -> "cup";
+            default -> code;
+        };
     }
 
     private static String scalar(JsonNode node) {
@@ -155,6 +182,11 @@ class RecipePageContent {
         root.traverse(new NodeVisitor() {
             @Override public void head(Node node, int depth) {
                 if (text.length() >= MAX_TEXT) return;
+                if (node instanceof Element el && el.isBlock() && text.length() > 0
+                        && !el.normalName().equals("td") && !el.normalName().equals("th")
+                        && text.charAt(text.length() - 1) != '\n') {
+                    text.append('\n');
+                }
                 if (node instanceof TextNode entry) {
                     String value = entry.text();
                     text.append(value, 0, Math.min(value.length(), MAX_TEXT - text.length()));
@@ -162,8 +194,13 @@ class RecipePageContent {
             }
 
             @Override public void tail(Node node, int depth) {
-                if (text.length() < MAX_TEXT && node instanceof Element el
-                        && (el.isBlock() || el.normalName().equals("br"))) text.append('\n');
+                if (text.length() >= MAX_TEXT || !(node instanceof Element el)) return;
+                String tag = el.normalName();
+                if (tag.equals("td") || tag.equals("th")) {
+                    text.append(' ');
+                } else if (el.isBlock() || tag.equals("br")) {
+                    text.append('\n');
+                }
             }
         });
         return text.toString();
