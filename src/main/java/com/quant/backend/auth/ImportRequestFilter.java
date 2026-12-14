@@ -33,10 +33,10 @@ final class ImportRequestFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return !"POST".equals(request.getMethod()) || switch (request.getServletPath()) {
-            case PREFIX + "import-text", PREFIX + "import-image", PREFIX + "import-file" -> false;
+            case PREFIX + "import-text", PREFIX + "import-url", PREFIX + "import-image", PREFIX + "import-file" -> false;
             default -> switch (request.getRequestURI().substring(request.getContextPath().length())) {
                 // Mock MVC and some forwarding configurations leave servletPath empty.
-                case PREFIX + "import-text", PREFIX + "import-image", PREFIX + "import-file" -> false;
+                case PREFIX + "import-text", PREFIX + "import-url", PREFIX + "import-image", PREFIX + "import-file" -> false;
                 default -> true;
             };
         };
@@ -51,8 +51,10 @@ final class ImportRequestFilter extends OncePerRequestFilter {
             return;
         }
 
-        boolean text = request.getRequestURI().endsWith("/import-text");
-        if (request.getContentLengthLong() > (text ? JSON_LIMIT : MULTIPART_LIMIT)) {
+        boolean url = request.getRequestURI().endsWith("/import-url") || request.getServletPath().endsWith("/import-url");
+        boolean text = request.getRequestURI().endsWith("/import-text") || request.getServletPath().endsWith("/import-text");
+        int jsonLimit = url ? 16 * 1024 : JSON_LIMIT;
+        if (request.getContentLengthLong() > (url || text ? jsonLimit : MULTIPART_LIMIT)) {
             JsonErrorWriter.write(response, 413, "import_too_large", "Innholdet er for stort til å importere.");
             return;
         }
@@ -63,9 +65,9 @@ final class ImportRequestFilter extends OncePerRequestFilter {
             return;
         }
         try {
-            if (text) {
-                byte[] bytes = request.getInputStream().readNBytes(JSON_LIMIT + 1);
-                if (bytes.length > JSON_LIMIT) {
+            if (url || text) {
+                byte[] bytes = request.getInputStream().readNBytes(jsonLimit + 1);
+                if (bytes.length > jsonLimit) {
                     JsonErrorWriter.write(response, 413, "import_too_large", "Oppskriftsteksten er for stor.");
                     return;
                 }

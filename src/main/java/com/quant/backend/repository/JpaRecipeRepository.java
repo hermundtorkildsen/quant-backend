@@ -34,6 +34,14 @@ public class JpaRecipeRepository implements RecipeRepository {
     }
 
     @Override
+    public List<String> findSourceUrlsForUser(String userId) {
+        return entities.createQuery("""
+                select r.metadata.sourceUrl from RecipeEntity r
+                where r.ownerUserId = :owner and r.metadata.sourceUrl is not null
+                """, String.class).setParameter("owner", userId).getResultList();
+    }
+
+    @Override
     public Optional<RecipeDto> findByIdForUser(String userId, String id) {
         return jpaRepository.findByIdAndOwnerUserId(id, userId)
                 .map(this::entityToDto);

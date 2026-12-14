@@ -26,6 +26,13 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(Map.of("error", "bad_request", "message", "Invalid request"));
     }
 
+    @ExceptionHandler(com.quant.backend.service.UrlImportException.class)
+    public ResponseEntity<Map<String, String>> handleUrlImport(
+            com.quant.backend.service.UrlImportException error) {
+        return ResponseEntity.status(error.getStatusCode())
+                .body(Map.of("error", error.code()));
+    }
+
     @ExceptionHandler(com.quant.backend.service.DocumentImportException.class)
     public ResponseEntity<Map<String, String>> handleDocumentLimit(
             com.quant.backend.service.DocumentImportException error) {

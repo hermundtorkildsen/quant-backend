@@ -1,0 +1,50 @@
+package com.quant.backend.service;
+
+import org.junit.jupiter.api.Test;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class RecipePageContentTest {
+    private final RecipePageContent extractor = new RecipePageContent();
+
+    @Test void readsStructuredRecipeAndOrderedSectionsWithoutExecutingScripts() {
+        String result = extract("""
+                <script>fetch('/should-not-execute')</script>
+                <script type="application/ld+json">{
+                  "@graph":[{"@type":"WebPage"},{"@type":["Thing","Recipe"],
+                    "name":"Løksuppe","recipeYield":["4 porsjoner","1 gryte"],
+                    "recipeIngredient":["2 løk",{"@type":"PropertyValue","value":"1/2","unitText":"ts","name":"salt"}],
+                    "recipeInstructions":[{"@type":"HowToSection","itemListElement":[
+                      {"@type":"HowToStep","text":"Kutt løk."},{"@type":"HowToStep","text":"Kok."}]}]
+                  }]
+                }</script><p>Do not use this paragraph.</p>
+                """);
+        assertTrue(result.contains("4 porsjoner"));
+        assertTrue(result.contains("2 løk"));
+        assertTrue(result.contains("1/2 ts salt"));
+        assertTrue(result.indexOf("Kutt løk.") < result.indexOf("Kok."));
+        assertFalse(result.contains("should-not-execute"));
+        assertFalse(result.contains("Do not use"));
+    }
+
+    @Test void ordinaryHtmlUsesVisibleRecipeAndRejectsUnrelatedPages() {
+        var text = extract("""
+                <html><head><title>Suppe</title></head><body><nav>Menu</nav><main>
+                <h2>Ingredienser</h2><ul><li>2 løk</li><li>0,5 ts salt</li></ul>
+                <h2>Fremgangsmåte</h2><ol><li>Kutt løken.</li><li>Kok.</li></ol>
+                </main></body></html>
+                """);
+        assertTrue(text.contains("0,5 ts salt"));
+        assertTrue(text.contains("Kutt løken."));
+        assertFalse(text.contains("Menu"));
+        assertEquals("recipe_not_found_on_page", assertThrows(UrlImportException.class,
+                () -> extract("<main><h1>En side</h1><p>Kontakt oss</p></main>")).code());
+    }
+
+    private String extract(String html) {
+        return extractor.extract(new RecipePageFetcher.Page(URI.create("https://recipe.example/suppe"),
+                html.getBytes(StandardCharsets.UTF_8), "UTF-8"));
+    }
+}

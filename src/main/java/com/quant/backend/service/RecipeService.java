@@ -29,6 +29,8 @@ public class RecipeService {
 
     private final RecipeRepository recipeRepository;
     private final RecipeParserService recipeParserService;
+    private final RecipePageFetcher pageFetcher;
+    private final RecipePageContent pageContent;
     private final AdminAccess adminAccess;
     private final UserJpaRepository userRepo;
     private final RecipeShareJpaRepository recipeShareRepo;
@@ -38,12 +40,16 @@ public class RecipeService {
                          RecipeParserService recipeParserService,
                          AdminAccess adminAccess,
                          UserJpaRepository userRepo,
-                         RecipeShareJpaRepository recipeShareRepo) {
+                         RecipeShareJpaRepository recipeShareRepo,
+                         RecipePageFetcher pageFetcher,
+                         RecipePageContent pageContent) {
         this.recipeRepository = recipeRepository;
         this.recipeParserService = recipeParserService;
         this.adminAccess = adminAccess;
         this.userRepo = userRepo;
         this.recipeShareRepo = recipeShareRepo;
+        this.pageFetcher = pageFetcher;
+        this.pageContent = pageContent;
     }
 
     // ------------------------
@@ -230,6 +236,46 @@ public class RecipeService {
 
     public RecipeDto importRecipeFromFile(MultipartFile file) {
         return preview(recipeParserService.parseFileToRecipe(file));
+    }
+
+    public RecipeDto importRecipeFromUrl(String url) {
+        ensureAdminReadOnly();
+        var source = RecipeUrlPolicy.validate(url);
+        String userId = currentUserId();
+        ensureUniqueSource(userId, source.toASCIIString());
+        var page = pageFetcher.fetch(source);
+        String finalSource = page.url().toASCIIString();
+        if (!source.equals(page.url())) ensureUniqueSource(userId, finalSource);
+        var recipe = recipeParserService.parseToRecipe(pageContent.extract(page), finalSource);
+        if (recipe == null || recipe.getSteps() == null || recipe.getSteps().isEmpty()) {
+            throw UrlImportException.notRecipe();
+        }
+        recipe.getMetadata().setImportMethod("url");
+        return preview(recipe);
+    }
+
+    @Transactional
+    public RecipeDto confirmUrlImport(RecipeDto recipe) {
+        ensureAdminReadOnly();
+        if (recipe.getMetadata() == null) throw UrlImportException.invalid();
+        String source = RecipeUrlPolicy.validate(recipe.getMetadata().getSourceUrl()).toASCIIString();
+        // Serialize confirmations per owner so two simultaneous confirmations cannot
+        // save the same source twice. Other accounts are independent.
+        String userId = currentUserId();
+        userRepo.lockForRecipeImport(userId).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        ensureUniqueSource(userId, source);
+        recipe.setId(null);
+        recipe.getMetadata().setSourceUrl(source);
+        recipe.getMetadata().setImportMethod("url");
+        return saveRecipe(recipe);
+    }
+
+    private void ensureUniqueSource(String userId, String source) {
+        if (recipeRepository.findSourceUrlsForUser(userId).stream()
+                .map(RecipeUrlPolicy::sourceKey).anyMatch(source::equals)) {
+            throw UrlImportException.duplicate();
+        }
     }
 
     private RecipeDto preview(RecipeDto draft) {

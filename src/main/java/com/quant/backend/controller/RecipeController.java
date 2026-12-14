@@ -59,6 +59,18 @@ public class RecipeController {
         return ResponseEntity.ok(recipe);
     }
 
+    public record UrlImportRequest(String url) {}
+
+    @PostMapping("/import-url")
+    public RecipeDto importRecipeFromUrl(@RequestBody UrlImportRequest request) {
+        return recipeService.importRecipeFromUrl(request.url());
+    }
+
+    @PostMapping("/import-url/confirm")
+    public RecipeDto confirmUrlImport(@Valid @RequestBody RecipeDto recipe) {
+        return recipeService.confirmUrlImport(recipe);
+    }
+
     @PostMapping(value = "/import-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<RecipeDto> importRecipeFromImage(@RequestPart("image") MultipartFile image) {
         RecipeDto recipe = recipeService.importRecipeFromImage(image);

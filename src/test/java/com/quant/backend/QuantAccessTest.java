@@ -245,6 +245,7 @@ class QuantAccessTest {
                     .andExpect(status().isTooManyRequests()).andReturn().getResponse();
         assertEquals("import_rate_limit", json.readTree(response.getContentAsByteArray()).path("error").asText());
         assertTrue(Integer.parseInt(response.getHeader("Retry-After")) > 0);
+        call("POST", root+"/import-url", token, Map.of("url", "https://recipe.example/suppe"), 429);
         var second = register("secondbudget");
         call("POST", root+"/import-text", second, Map.of("text", "Recipe"), 422);
     }

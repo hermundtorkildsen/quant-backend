@@ -7,6 +7,8 @@ import java.util.Optional;
 
 public interface RecipeRepository {
 
+    List<String> findSourceUrlsForUser(String userId);
+
     List<RecipeDto> findAllForUser(String userId);
 
     Optional<RecipeDto> findByIdForUser(String userId, String id);

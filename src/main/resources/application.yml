@@ -38,6 +38,8 @@ logging:
   level:
     root: INFO
     org.hibernate.SQL: WARN
+    org.apache.hc.client5.http.wire: OFF
+    org.apache.hc.client5.http.headers: OFF
     # PostgreSQL constraint details can include private row values.
     org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
     org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver: ERROR
