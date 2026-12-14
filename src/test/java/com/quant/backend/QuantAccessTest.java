@@ -128,6 +128,9 @@ class QuantAccessTest {
         assertTrue(call("GET", "/api/users/me", token, null, 200).path("admin").asBoolean());
         call("GET", root + "/test", token, null, 200);
         call("POST", root, token, Map.of("id", "test", "title", "Modified"), 403);
+        call("POST", root + "/import-url", token, Map.of("url", "invalid"), 400);
+        call("POST", root + "/import-url/confirm", token,
+                Map.of("title", "Fixture", "metadata", Map.of("source_url", "https://recipe.example/")), 403);
         call("DELETE", root + "/test", token, null, 403);
         call("PUT", root + "/test/pin", token, Map.of("pinned", true), 403);
         call("GET", "/debug/users", token, null, 403);

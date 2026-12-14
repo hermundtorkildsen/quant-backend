@@ -239,7 +239,6 @@ public class RecipeService {
     }
 
     public RecipeDto importRecipeFromUrl(String url) {
-        ensureAdminReadOnly();
         var source = RecipeUrlPolicy.validate(url);
         String userId = currentUserId();
         ensureUniqueSource(userId, source.toASCIIString());
