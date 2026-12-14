@@ -30,7 +30,7 @@ public class RecipeService {
     private final RecipeRepository recipeRepository;
     private final RecipeParserService recipeParserService;
     private final RecipePageFetcher pageFetcher;
-    private final RecipePageContent pageContent;
+    private final HybridUrlRecipeImporter urlImporter;
     private final AdminAccess adminAccess;
     private final UserJpaRepository userRepo;
     private final RecipeShareJpaRepository recipeShareRepo;
@@ -42,14 +42,14 @@ public class RecipeService {
                          UserJpaRepository userRepo,
                          RecipeShareJpaRepository recipeShareRepo,
                          RecipePageFetcher pageFetcher,
-                         RecipePageContent pageContent) {
+                         HybridUrlRecipeImporter urlImporter) {
         this.recipeRepository = recipeRepository;
         this.recipeParserService = recipeParserService;
         this.adminAccess = adminAccess;
         this.userRepo = userRepo;
         this.recipeShareRepo = recipeShareRepo;
         this.pageFetcher = pageFetcher;
-        this.pageContent = pageContent;
+        this.urlImporter = urlImporter;
     }
 
     // ------------------------
@@ -239,18 +239,19 @@ public class RecipeService {
     }
 
     public RecipeDto importRecipeFromUrl(String url) {
+        var candidates = importUrlCandidates(url);
+        if (candidates.size() != 1) throw UrlImportException.multiple();
+        return candidates.get(0);
+    }
+
+    public List<RecipeDto> importUrlCandidates(String url) {
         var source = RecipeUrlPolicy.validate(url);
         String userId = currentUserId();
         ensureUniqueSource(userId, source.toASCIIString());
         var page = pageFetcher.fetch(source);
         String finalSource = page.url().toASCIIString();
         if (!source.equals(page.url())) ensureUniqueSource(userId, finalSource);
-        var recipe = recipeParserService.parseToRecipe(pageContent.extract(page), finalSource);
-        if (recipe == null || recipe.getSteps() == null || recipe.getSteps().isEmpty()) {
-            throw UrlImportException.notRecipe();
-        }
-        recipe.getMetadata().setImportMethod("url");
-        return preview(recipe);
+        return urlImporter.previews(page).stream().map(this::preview).toList();
     }
 
     @Transactional

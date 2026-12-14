@@ -28,5 +28,9 @@ public class RecipeMetadataEmbeddable {
     
     @Column(name = "metadata_import_method")
     private String importMethod;
+
+    @Column(name = "url_recipe_details", columnDefinition = "TEXT")
+    @jakarta.persistence.Convert(converter = UrlRecipeDetailsConverter.class)
+    private com.quant.backend.dto.UrlRecipeDetails urlDetails;
 }
 

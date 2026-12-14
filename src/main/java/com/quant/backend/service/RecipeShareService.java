@@ -162,6 +162,7 @@ public class RecipeShareService {
                     .imageUrl(m.getImageUrl())
                     .calculatorId(m.getCalculatorId())
                     .importMethod(m.getImportMethod())
+                    .urlDetails(m.getUrlDetails())
                     .build());
         }
 

@@ -41,6 +41,10 @@ public final class UrlImportException extends ResponseStatusException {
         return new UrlImportException(HttpStatus.CONFLICT, "recipe_url_duplicate");
     }
 
+    static UrlImportException multiple() {
+        return new UrlImportException(HttpStatus.UNPROCESSABLE_ENTITY, "recipe_url_multiple");
+    }
+
     static UrlImportException busy() {
         return new UrlImportException(HttpStatus.SERVICE_UNAVAILABLE, "recipe_url_busy");
     }

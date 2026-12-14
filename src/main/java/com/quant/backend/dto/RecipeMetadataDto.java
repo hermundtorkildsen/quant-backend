@@ -32,5 +32,9 @@ public class RecipeMetadataDto {
     
     @JsonProperty("import_method")
     private String importMethod;
+
+    @jakarta.validation.Valid
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private UrlRecipeDetails urlDetails;
 }
 

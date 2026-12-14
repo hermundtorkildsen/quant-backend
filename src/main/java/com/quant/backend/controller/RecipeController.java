@@ -61,9 +61,14 @@ public class RecipeController {
 
     public record UrlImportRequest(String url) {}
 
-    @PostMapping("/import-url")
+    @PostMapping(value = "/import-url", params = "!candidates")
     public RecipeDto importRecipeFromUrl(@RequestBody UrlImportRequest request) {
         return recipeService.importRecipeFromUrl(request.url());
+    }
+
+    @PostMapping(value = "/import-url", params = "candidates")
+    public List<RecipeDto> importUrlCandidates(@RequestBody UrlImportRequest request) {
+        return recipeService.importUrlCandidates(request.url());
     }
 
     @PostMapping("/import-url/confirm")

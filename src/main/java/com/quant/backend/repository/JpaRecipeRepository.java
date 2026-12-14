@@ -74,6 +74,13 @@ public class JpaRecipeRepository implements RecipeRepository {
             entities.persist(entity);
             return entityToDto(entity);
         }
+        // Old clients do not round-trip URL-only details. Keep them when omitted.
+        if (existing.getMetadata() != null && existing.getMetadata().getUrlDetails() != null) {
+            if (entity.getMetadata() == null) entity.setMetadata(new RecipeMetadataEmbeddable());
+            if (entity.getMetadata().getUrlDetails() == null) {
+                entity.getMetadata().setUrlDetails(existing.getMetadata().getUrlDetails());
+            }
+        }
         entity.setCreatedAt(existing.getCreatedAt());
         entity.setSharedFromUserId(existing.getSharedFromUserId());
         entity.setSharedFromUsername(existing.getSharedFromUsername());
@@ -171,6 +178,7 @@ public class JpaRecipeRepository implements RecipeRepository {
             metadata.setImageUrl(meta.getImageUrl());
             metadata.setCalculatorId(meta.getCalculatorId());
             metadata.setImportMethod(meta.getImportMethod());
+            metadata.setUrlDetails(meta.getUrlDetails());
 
             entity.setMetadata(metadata);
         }
@@ -253,6 +261,7 @@ public class JpaRecipeRepository implements RecipeRepository {
                     .imageUrl(meta.getImageUrl())
                     .calculatorId(meta.getCalculatorId())
                     .importMethod(meta.getImportMethod())
+                    .urlDetails(meta.getUrlDetails())
                     .build();
 
             dto.setMetadata(metadata);
