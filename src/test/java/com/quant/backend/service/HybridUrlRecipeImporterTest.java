@@ -121,6 +121,25 @@ class HybridUrlRecipeImporterTest {
         assertThrows(UrlImportException.class, () -> previews("<article><h1>Contact</h1></article>"));
     }
 
+    @Test void keepsFootnotesInInlineContainersAndRecognizesSpelledOutServings() {
+        var recipes = previews("""
+                <main><h1>Pancake recipes</h1>
+                <h2>Standard</h2><h3>Ingredients</h3><ul><li>1 cup flour (Note 1)</li></ul>
+                <h3>Directions</h3><ol><li>Mix and cook.</li></ol>
+                <h3>Recipe Notes:</h3><div><span><b>1. Flour</b> Keep the full measurement when using whole wheat.</span></div>
+                <h2>Vegan</h2><p>Makes about 5-6 pancakes (serves two people well).</p>
+                <h3>Ingredients</h3><ul><li>1 banana</li></ul>
+                <h3>Directions</h3><ol><li>Mash and cook.</li></ol>
+                </main>
+                """);
+        assertEquals(2, recipes.size());
+        assertTrue(recipes.get(0).getMetadata().getUrlDetails().notes().stream()
+                .anyMatch(note -> note.contains("full measurement")));
+        assertNull(recipes.get(0).getServings());
+        assertEquals(2, recipes.get(1).getServings());
+        assertTrue(recipes.get(1).getMetadata().getUrlDetails().yields().contains("serves two people"));
+    }
+
     private List<com.quant.backend.dto.RecipeDto> previews(String html) {
         return importer.previews(new RecipePageFetcher.Page(URI.create("https://example.test/recipe"),
                 html.getBytes(StandardCharsets.UTF_8), "UTF-8"));

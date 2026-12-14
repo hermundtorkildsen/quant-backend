@@ -26,6 +26,14 @@ final class UrlRecipeEvidence {
     private static final Pattern EQUIPMENT = Pattern.compile("(?iu)^(?:non[ -]stick (?:skillet|pan).*|spatula|whisk|mixing bowl|stekespade|stekepanne|bakebolle)$");
     private static final Pattern INLINE_YIELD = Pattern.compile("(?iu)\\b(?:makes|yields|gir)\\s+(?:(?:about|ca\\.?)\\s+)?"
             + "\\d{1,3}(?:\\s*(?:[-–]|to|til)\\s*\\d{1,3})?\\s+[\\p{L}][\\p{L} -]{1,45}");
+    private static final Map<String, Integer> SPOKEN_COUNTS = Map.ofEntries(
+            Map.entry("one", 1), Map.entry("two", 2), Map.entry("three", 3), Map.entry("four", 4),
+            Map.entry("five", 5), Map.entry("six", 6), Map.entry("seven", 7), Map.entry("eight", 8),
+            Map.entry("en", 1), Map.entry("to", 2), Map.entry("tre", 3), Map.entry("fire", 4),
+            Map.entry("fem", 5), Map.entry("seks", 6), Map.entry("sju", 7), Map.entry("åtte", 8));
+    private static final Pattern SPOKEN_SERVINGS = Pattern.compile(
+            "(?iu)\\b(?:serves|til)\\s+(" + String.join("|", SPOKEN_COUNTS.keySet())
+                    + ")\\s+(?:people|persons?|personer|gjester)\\b");
     private final ObjectMapper json;
 
     UrlRecipeEvidence(ObjectMapper json) {
@@ -234,7 +242,9 @@ final class UrlRecipeEvidence {
                 if (amount.matches("(?i)servings?|porsjoner?") && value.nextElementSibling() != null) {
                     amount += " " + text(value.nextElementSibling());
                 }
-                if (!amount.isBlank()) yields.add(amount.matches("\\d{1,3}") ? "Porsjoner: " + amount : amount);
+                if (!amount.isBlank() && !amount.matches("(?iu)serves|servings?|yield|porsjoner?")) {
+                    yields.add(amount.matches("\\d{1,3}") ? "Porsjoner: " + amount : amount);
+                }
             }
             if (yields.isEmpty() && result.isEmpty()) {
                 var row = container.select("tr").stream().map(UrlRecipeEvidence::text)
@@ -255,6 +265,10 @@ final class UrlRecipeEvidence {
             for (String paragraph : introduction) addInlineYield(paragraph, inline);
             for (Line step : steps) addInlineYield(step.text(), inline);
             if (inline.size() == 1) yields.add(inline.iterator().next());
+            for (String paragraph : introduction) {
+                var serving = SPOKEN_SERVINGS.matcher(paragraph);
+                if (serving.find()) yields.add(serving.group());
+            }
             if (label(start).equalsIgnoreCase("materials")) {
                 ingredients.stream().map(Line::text).filter(s -> EQUIPMENT.matcher(s).matches())
                         .map(s -> "Utstyr: " + s).forEach(notes::add);
@@ -386,15 +400,9 @@ final class UrlRecipeEvidence {
             var heading = headings.get(i);
             if (level(heading) <= level(method) && !NOTES.matcher(label(heading)).matches()) break;
             if (NOTES.matcher(label(heading)).matches()) {
-                var list = section(heading, false);
-                list.stream().limit(8).map(Line::text).forEach(result::add);
-                if (list.isEmpty()) {
-                    var body = headingWrapper(heading).nextElementSibling();
-                    if (body != null && body.is("div, section") && body.selectFirst("h1,h2,h3") == null) {
-                        body.children().stream().filter(e -> e.is("div,p,li")).map(UrlRecipeEvidence::text)
-                                .filter(s -> s.length() > 20).limit(8).forEach(result::add);
-                    }
-                }
+                var direct = noteBlocks(heading);
+                if (direct.isEmpty()) section(heading, false).stream().limit(8).map(Line::text).forEach(result::add);
+                else result.addAll(direct);
             }
         }
         if (methodContainer != null) {
@@ -403,6 +411,16 @@ final class UrlRecipeEvidence {
                     .limit(3).forEach(result::add);
         }
         return result.stream().limit(20).toList();
+    }
+
+    private static List<String> noteBlocks(Element heading) {
+        var body = heading.nextElementSibling();
+        if (body == null) body = headingWrapper(heading).nextElementSibling();
+        if (body == null || !body.is("div, section, ul, ol") || body.selectFirst("h1,h2,h3") != null) {
+            return List.of();
+        }
+        return body.children().stream().filter(e -> e.is("div,p,li,span"))
+                .map(UrlRecipeEvidence::text).filter(s -> s.length() > 20).limit(8).toList();
     }
 
     private static List<String> sourceNotes(Document doc) {
@@ -497,7 +515,12 @@ final class UrlRecipeEvidence {
         return ordered;
     }
 
-    static Pattern servingsPattern() { return SERVINGS; }
+    static Integer servingCount(String label) {
+        var numeric = SERVINGS.matcher(label);
+        if (numeric.find()) return Integer.parseInt(numeric.group(1) != null ? numeric.group(1) : numeric.group(2));
+        var spoken = SPOKEN_SERVINGS.matcher(label);
+        return spoken.find() ? SPOKEN_COUNTS.get(spoken.group(1).toLowerCase(Locale.ROOT)) : null;
+    }
     static boolean isOptional(String text) { return OPTIONAL.matcher(text).find(); }
     static boolean startsOptional(String text) { return OPTIONAL.matcher(text).lookingAt(); }
     private static String label(Element e) { return text(e).replaceFirst("\\s*:\\s*$", ""); }

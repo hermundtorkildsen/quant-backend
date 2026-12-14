@@ -131,6 +131,52 @@ class UrlImportWorkflowTest {
         return "Bearer " + json.readTree(response.getContentAsByteArray()).path("token").asText();
     }
 
+    @Test void importedSourceDetailsSurviveReopeningAndAccountSharing() throws Exception {
+        String owner = register("detailowner");
+        String recipient = register("detailrecipient");
+        String url = "https://recipe.example/sourced-details";
+        String html = """
+                <script type="application/ld+json">
+                {"@type":"Recipe","name":"Recipe fixture","recipeYield":["4 servings","12 pieces"],
+                "recipeIngredient":[{"name":"Sauce","itemListElement":["2-3 tbsp water"]},
+                {"name":"Base","itemListElement":["200 g flour"]}],
+                "recipeInstructions":[{"text":"Mix and bake."},{"name":"Slow method (optional)",
+                "itemListElement":[{"text":"Rest before baking."}]}]}
+                </script>
+                """;
+        when(fetcher.fetch(URI.create(url))).thenReturn(new RecipePageFetcher.Page(
+                URI.create(url), html.getBytes(StandardCharsets.UTF_8), "UTF-8"));
+        byte[] preview = api.perform(post("/api/recipes/import-url").header("Authorization", owner)
+                        .contentType("application/json").content(json.writeValueAsBytes(Map.of("url", url))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        api.perform(get("/api/recipes").header("Authorization", owner)).andExpect(content().json("[]"));
+        var saved = json.readTree(api.perform(post("/api/recipes/import-url/confirm")
+                        .header("Authorization", owner).contentType("application/json").content(preview))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        String id = saved.path("id").asText();
+        var original = json.readTree(api.perform(get("/api/recipes/" + id).header("Authorization", owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.metadata.urlDetails.yields[1]").value("12 pieces"))
+                .andExpect(jsonPath("$.metadata.urlDetails.alternatives[0].steps[0]").value("Rest before baking."))
+                .andExpect(jsonPath("$.ingredients[0].section").value("Sauce"))
+                .andExpect(jsonPath("$.ingredients[0].item").value("2-3 tbsp water"))
+                .andExpect(jsonPath("$.ingredients[1].section").value("Base"))
+                .andExpect(jsonPath("$.steps.length()").value(1))
+                .andReturn().getResponse().getContentAsByteArray());
+        assertTrue(original.path("ingredients").get(0).path("amount").isNull());
+        api.perform(post("/api/recipes/" + id + "/share").header("Authorization", owner)
+                        .contentType("application/json").content("{\"toUsername\":\"detailrecipient\"}"))
+                .andExpect(status().isOk());
+        var inbox = json.readTree(api.perform(get("/api/shares/inbox").header("Authorization", recipient))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        var accepted = json.readTree(api.perform(post("/api/shares/" + inbox.get(0).path("id").asText() + "/accept")
+                        .header("Authorization", recipient))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        assertNotEquals(id, accepted.path("id").asText());
+        assertEquals(original.path("metadata").path("urlDetails"), accepted.path("metadata").path("urlDetails"));
+        assertEquals(original.path("ingredients"), accepted.path("ingredients"));
+    }
+
     @Test void replayCapturedPagesThroughAuthenticatedPreview() throws Exception {
         String directory = System.getProperty("quant.urlAuditDirectory");
         assumeTrue(directory != null, "Set quant.urlAuditDirectory to replay the local source archive");

@@ -79,12 +79,8 @@ class HybridUrlRecipeImporter {
         Integer servings = null;
         Set<Integer> observed = new LinkedHashSet<>();
         for (String label : candidate.yields()) {
-            var matcher = UrlRecipeEvidence.servingsPattern().matcher(label);
-            if (matcher.find()) {
-                String digit = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
-                int value = Integer.parseInt(digit);
-                if (value > 0) observed.add(value);
-            }
+            Integer value = UrlRecipeEvidence.servingCount(label);
+            if (value != null && value > 0) observed.add(value);
         }
         if (observed.size() == 1) servings = observed.iterator().next();
         if (observed.size() > 1) warnings.add("Kilden oppgir flere ulike porsjonstall.");
