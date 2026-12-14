@@ -25,6 +25,11 @@ class RecipePageContent {
             Pattern.compile("(?im)^\\s*(ingredients?|ingredienser|ingredienser til|du trenger)\\b");
     private static final Pattern METHOD_MARKER =
             Pattern.compile("(?im)^\\s*(instructions?|directions?|method|preparation|procedure|fremgangsmåte|slik gjør du|tilberedning|framgangsmåte)\\b");
+    private static final Pattern HTML_INGREDIENT_HEADING =
+            Pattern.compile("(?i)ingredients?|ingredients? list|ingredienser|du trenger|materials");
+    private static final Pattern HTML_METHOD_HEADING =
+            Pattern.compile("(?i)steps|instructions?|directions?|method|preparation|procedure|"
+                    + "fremgangsmåte|slik gjør du|tilberedning|framgangsmåte");
     private final ObjectMapper json = new ObjectMapper();
 
     RecipePageContent() {
@@ -73,11 +78,12 @@ class RecipePageContent {
         document.select("script,style,noscript,template,iframe,svg,nav,header,footer,aside,form,"
                 + "#comments,.comments-area,.comment-respond,.mw-editsection,[role=navigation]").remove();
         var main = document.selectFirst("article, main, [role=main]");
-        String visible = visibleText(main == null ? document.body() : main);
+        Element scope = main == null ? document.body() : main;
+        if (hasMultipleHtmlRecipes(scope)) throw UrlImportException.notRecipe();
+        String visible = visibleText(scope);
         if (!INGREDIENT_MARKER.matcher(visible).find() || !METHOD_MARKER.matcher(visible).find()) {
             throw UrlImportException.notRecipe();
         }
-        Element scope = main == null ? document.body() : main;
         if (heading == null) heading = scope.selectFirst("[itemprop=name]");
         String title = heading == null ? clean(document.title()) : clean(heading.text());
         Element servings = scope.selectFirst("[itemprop=recipeYield], .servings-value");
@@ -86,6 +92,21 @@ class RecipePageContent {
         return bounded("Oppskrift: " + title
                 + (yield.isBlank() ? "" : "\nPorsjoner / recipe yield: " + yield)
                 + "\n" + visible);
+    }
+
+    private static boolean hasMultipleHtmlRecipes(Element scope) {
+        boolean awaitingMethod = false;
+        int ingredientMethodPairs = 0;
+        for (Element heading : scope.select("h1,h2,h3,h4,h5,h6")) {
+            String label = clean(heading.text()).replaceFirst(":$", "").strip();
+            if (HTML_INGREDIENT_HEADING.matcher(label).matches()) {
+                awaitingMethod = true;
+            } else if (awaitingMethod && HTML_METHOD_HEADING.matcher(label).matches()) {
+                if (++ingredientMethodPairs == 2) return true;
+                awaitingMethod = false;
+            }
+        }
+        return false;
     }
 
     private static JsonNode recipeNode(JsonNode node, int depth) {

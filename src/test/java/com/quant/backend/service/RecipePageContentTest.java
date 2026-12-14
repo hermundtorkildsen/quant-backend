@@ -61,6 +61,28 @@ class RecipePageContentTest {
         assertFalse(result.contains("Unrelated reader recipe"));
     }
 
+    @Test void rejectsTwoCompleteHtmlRecipesInsteadOfCombiningThem() {
+        var failure = assertThrows(UrlImportException.class, () -> extract("""
+                <main><h2>Standard pancakes</h2><h3>Ingredients</h3><ul><li>2 eggs</li></ul>
+                <h3>Procedure</h3><ol><li>Whisk and fry.</li></ol>
+                <h2>Vegan pancakes</h2><h3>Materials</h3><ul><li>1 banana</li></ul>
+                <h3>Steps</h3><ol><li>Mash and cook.</li></ol></main>
+                """));
+        assertEquals("recipe_not_found_on_page", failure.code());
+    }
+
+    @Test void acceptsMultipleIngredientGroupsInOneHtmlRecipe() {
+        String result = extract("""
+                <main><h1>Pancakes</h1><h2>Ingredients</h2>
+                <h3>Batter</h3><ul><li>2 eggs</li></ul>
+                <h3>Topping</h3><ul><li>1 banana</li></ul>
+                <h2>Procedure</h2><ol><li>Whisk and fry.</li><li>Add topping.</li></ol></main>
+                """);
+        assertTrue(result.contains("2 eggs"));
+        assertTrue(result.contains("1 banana"));
+        assertTrue(result.contains("Add topping."));
+    }
+
     private String extract(String html) {
         return extractor.extract(new RecipePageFetcher.Page(URI.create("https://recipe.example/suppe"),
                 html.getBytes(StandardCharsets.UTF_8), "UTF-8"));
