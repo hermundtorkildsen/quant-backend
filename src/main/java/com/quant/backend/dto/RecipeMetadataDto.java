@@ -36,5 +36,8 @@ public class RecipeMetadataDto {
     @jakarta.validation.Valid
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private UrlRecipeDetails urlDetails;
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private com.fasterxml.jackson.databind.JsonNode specialist;
 }
 

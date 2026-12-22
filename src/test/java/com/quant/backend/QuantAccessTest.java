@@ -303,4 +303,42 @@ class QuantAccessTest {
         call("POST",root,a,preview,200);
         assertEquals(1,call("GET",root,a,null,200).size());
     }
+    @Test void specialistRecipeSurvivesLegacyEditsAndSharing() throws Exception {
+        String owner = register("pizzaowner");
+        String receiver = register("pizzareceiver");
+        String id = "specialist-pizza";
+        var specialist = Map.of(
+                "schema", "pizzadeig.recipe", "version", 1,
+                "data", Map.of("yeast_grams", 0.00456789012345, "method", "biga"),
+                "basis", Map.of("ingredients", java.util.List.of(
+                        Map.of("name", "Gjær", "amount", 0.00456789012345, "unit", "g"))));
+        var recipe = Map.of("id", id, "title", "Helgepizza", "servings", 4,
+                "ingredients", java.util.List.of(
+                        Map.of("item", "Gjær", "amount", 0.00456789012345, "unit", "g", "section", "Fordeig")),
+                "steps", java.util.List.of(Map.of("step", 1, "instruction", "Bland fordeigen.")),
+                "metadata", Map.of("specialist", specialist, "calculator_id", "pizza-transfer-v2:fixture",
+                        "import_method", "pizza-transfer"));
+        var expected = json.valueToTree(specialist);
+        call("POST", root + "/exchange", null, recipe, 401);
+        var saved = call("POST", root + "/exchange", owner, recipe, 200);
+        assertEquals(expected, saved.at("/metadata/specialist"));
+        assertEquals(0.00456789012345, saved.at("/ingredients/0/amount").doubleValue());
+        call("GET", root + "/" + id, receiver, null, 404);
+        call("POST", root + "/exchange", receiver, recipe, 404);
+        var legacy = Map.of("id", id, "title", "Redigert i Mise", "servings", 6,
+                "ingredients", java.util.List.of(Map.of("item", "Gjær", "amount", 0.01, "unit", "g")),
+                "steps", java.util.List.of(Map.of("step", 1, "instruction", "Ny fremgangsmåte.")));
+        assertEquals(expected, call("POST", root, owner, legacy, 200).at("/metadata/specialist"));
+        call("POST", root + "/" + id + "/share", owner, Map.of("toUsername", "pizzareceiver"), 200);
+        String share = call("GET", "/api/shares/inbox", receiver, null, 200).at("/0/id").asText();
+        var copied = call("POST", "/api/shares/" + share + "/accept", receiver, null, 200);
+        assertNotEquals(id, copied.path("id").asText());
+        assertEquals(expected, copied.at("/metadata/specialist"));
+        assertEquals(0.01, copied.at("/ingredients/0/amount").doubleValue());
+        assertEquals("Redigert i Mise", copied.path("title").asText());
+        call("POST", root + "/exchange", owner, Map.of("title", "No special data"), 400);
+        call("POST", root + "/exchange", owner, Map.of("title", "Invalid",
+                "metadata", Map.of("specialist", Map.of("schema", "pizzadeig.recipe", "version", 1))), 400);
+        verifyNoInteractions(ai);
+    }
 }

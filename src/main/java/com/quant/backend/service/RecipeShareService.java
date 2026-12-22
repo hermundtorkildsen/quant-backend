@@ -163,6 +163,7 @@ public class RecipeShareService {
                     .calculatorId(m.getCalculatorId())
                     .importMethod(m.getImportMethod())
                     .urlDetails(m.getUrlDetails())
+                    .specialist(m.getSpecialist() == null ? null : m.getSpecialist().deepCopy())
                     .build());
         }
 

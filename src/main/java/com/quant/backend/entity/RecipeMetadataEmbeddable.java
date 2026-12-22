@@ -32,5 +32,9 @@ public class RecipeMetadataEmbeddable {
     @Column(name = "url_recipe_details", columnDefinition = "TEXT")
     @jakarta.persistence.Convert(converter = UrlRecipeDetailsConverter.class)
     private com.quant.backend.dto.UrlRecipeDetails urlDetails;
+
+    @Column(name = "specialist_recipe_data", columnDefinition = "TEXT")
+    @jakarta.persistence.Convert(converter = RecipeSpecialistConverter.class)
+    private com.fasterxml.jackson.databind.JsonNode specialist;
 }
 

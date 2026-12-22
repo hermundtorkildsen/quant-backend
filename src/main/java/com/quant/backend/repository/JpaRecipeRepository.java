@@ -67,6 +67,9 @@ public class JpaRecipeRepository implements RecipeRepository {
         if (existing != null && !userId.equals(existing.getOwnerUserId())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipe not found");
         }
+        if (recipe.getMetadata() != null) {
+            com.quant.backend.dto.RecipeSpecialistData.validate(recipe.getMetadata().getSpecialist());
+        }
         RecipeEntity entity = dtoToEntity(recipe);
         entity.setOwnerUserId(userId);
         if (existing == null) {
@@ -80,6 +83,15 @@ public class JpaRecipeRepository implements RecipeRepository {
             if (entity.getMetadata().getUrlDetails() == null) {
                 entity.getMetadata().setUrlDetails(existing.getMetadata().getUrlDetails());
             }
+        }
+        // The formula and basis of an imported copy are immutable.
+        if (existing.getMetadata() != null && existing.getMetadata().getSpecialist() != null) {
+            if (entity.getMetadata() == null) entity.setMetadata(new RecipeMetadataEmbeddable());
+            entity.getMetadata().setSpecialist(existing.getMetadata().getSpecialist());
+            entity.getMetadata().setCalculatorId(existing.getMetadata().getCalculatorId());
+            entity.getMetadata().setImportMethod(existing.getMetadata().getImportMethod());
+        } else if (entity.getMetadata() != null && entity.getMetadata().getSpecialist() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Save specialist recipe as a new copy");
         }
         entity.setCreatedAt(existing.getCreatedAt());
         entity.setSharedFromUserId(existing.getSharedFromUserId());
@@ -179,6 +191,7 @@ public class JpaRecipeRepository implements RecipeRepository {
             metadata.setCalculatorId(meta.getCalculatorId());
             metadata.setImportMethod(meta.getImportMethod());
             metadata.setUrlDetails(meta.getUrlDetails());
+            metadata.setSpecialist(meta.getSpecialist());
 
             entity.setMetadata(metadata);
         }
@@ -262,6 +275,7 @@ public class JpaRecipeRepository implements RecipeRepository {
                     .calculatorId(meta.getCalculatorId())
                     .importMethod(meta.getImportMethod())
                     .urlDetails(meta.getUrlDetails())
+                    .specialist(meta.getSpecialist())
                     .build();
 
             dto.setMetadata(metadata);
@@ -307,6 +321,9 @@ public class JpaRecipeRepository implements RecipeRepository {
             throw new IllegalArgumentException("Admin save can only update existing recipes");
         }
 
+        if (recipe.getMetadata() != null) {
+            com.quant.backend.dto.RecipeSpecialistData.validate(recipe.getMetadata().getSpecialist());
+        }
         RecipeEntity entity = dtoToEntity(recipe);
 
         // Bevar owner fra DB (admin skal aldri ta eierskap)

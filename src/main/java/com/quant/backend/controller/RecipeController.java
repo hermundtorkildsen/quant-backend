@@ -44,6 +44,15 @@ public class RecipeController {
         return ResponseEntity.ok(saved);
     }
 
+    // An older API has no save route for exchanges and cannot silently drop the extension.
+    @PostMapping("/exchange")
+    public ResponseEntity<RecipeDto> saveExchangedRecipe(@Valid @RequestBody RecipeDto dto) {
+        if (dto.getMetadata() == null || dto.getMetadata().getSpecialist() == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        return saveRecipe(dto);
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteRecipe(@PathVariable String id) {
         boolean deleted = recipeService.deleteRecipe(id);
